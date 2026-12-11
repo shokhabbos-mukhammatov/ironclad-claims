@@ -5,7 +5,7 @@ No claim lost · no LLM work paid twice · no payout made twice — on at-least-
 
 Built at **Durable Agents Hack Day: Agents That Won't Quit** (AWS Builder Loft, San Francisco, December 11, 2026) with **Diagrid** · **CrewAI** · **Relate by Neo4j** · **Nasiko**.
 
-> **Judges, start here:** [the idea](#the-idea-in-60-seconds) → [the proof](#proof-every-failure-mode-on-the-real-system) → [how it works](#how-it-works) → [verify it yourself](#verify-it-yourself) → [why it matters](WHY-IT-MATTERS.md) (sourced, one page; machine-readable: [why-it-matters.json](why-it-matters.json))
+> **Judges, start here:** [the idea](#the-idea-in-60-seconds) → [the proof](#proof-every-failure-mode-on-the-real-system) → [how it works](#how-it-works) → [verify it yourself](#verify-it-yourself) → [the exact vocabulary](CONTEXT.md) → [why it matters](WHY-IT-MATTERS.md) (sourced, one page; machine-readable: [why-it-matters.json](why-it-matters.json))
 
 ---
 
@@ -96,6 +96,7 @@ Every run page in the UI has a **Verify it yourself** panel. For any run id abov
 | `web/` | Recovery Theater (Next.js): claims desk, run timeline with crash and replay markers, case graph, three-witness receipt, cost ledger, ring-sweep view, Ctrl+K palette |
 | `e2e/` | Playwright scenario suite and demo recorder; `RESULTS.json` holds every verified run |
 | `ops/` | Start, stop and preflight scripts for the whole stack |
+| `CONTEXT.md`, `docs/adr/` | The domain glossary (what Run, Replayed, Re-executed, Ledger hit and Effectively once mean exactly) and the three key design decisions with their trade-offs |
 | `demo-reset.ps1` | Re-hides the ring for a live demo while keeping all evidence runs |
 
 ---

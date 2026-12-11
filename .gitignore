@@ -19,3 +19,5 @@ e2e/output/
 orchestrator/spike_wf.py
 orchestrator/dev-spike.yaml
 orchestrator/src/
+!/CONTEXT.md
+!/docs/adr/*.md

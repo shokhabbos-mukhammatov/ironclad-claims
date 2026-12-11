@@ -1,0 +1,3 @@
+# Durability at the Step, agents outside the Worker, results in a Ledger
+
+Diagrid's durable agent runner would make every LLM and tool call inside an agent a recorded step, but an agent killed together with its Worker would still have to redo its in-flight turn. We instead make each Run Step durable in a Diagrid workflow, run the CrewAI agents as separate processes inside Nasiko so they outlive the Worker, and have the agent write its finished result to a Ledger keyed by Run and Step; a Re-executed Step reuses it (a Ledger hit) instead of paying for the turn again. The cost: if the agent process dies along with the Worker, its turn is paid twice; per-call durability inside the crew would be the next layer.
