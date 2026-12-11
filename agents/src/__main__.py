@@ -102,8 +102,14 @@ def _work(req: dict, headers: dict, context_id: str | None) -> dict:
                 f"{usage}.output_tokens": env["tokensOut"],
                 "ironclad.wf": req.get("wf") or "",
                 "ironclad.claim_id": req.get("claimId") or "",
+                "ironclad.step": req.get("step") or ironclad.STEP_FOR_ROLE.get(env["role"], ""),
+                "ironclad.attempt": int(req.get("attempt") or 0),  # 0 = caller did not say
                 "ironclad.idem_key": req.get("idemKey") or "",
                 "ironclad.ledger": env["ledger"],
+                "ironclad.tools.via": env["tools"].get("via", ""),
+                "ironclad.tools.mcp_calls": env["tools"].get("mcp", 0),
+                "ironclad.tools.http_fallbacks": env["tools"].get("fallback", 0),
+                "ironclad.tools.denied": env["tools"].get("denied", 0),
                 "session.id": context_id or "",
             })
         return env
@@ -138,9 +144,9 @@ class IroncladExecutor(AgentExecutor):
             # the crew still finishes and writes the ledger.
             try:
                 env = _work(req, headers, context.context_id)
-                logger.info("turn done role=%s wf=%s idem=%s tokens=%s/%s ms=%s ledger=%s",
+                logger.info("turn done role=%s wf=%s idem=%s tokens=%s/%s ms=%s ledger=%s tools=%s",
                             env["role"], req.get("wf"), req.get("idemKey"), env["tokensIn"], env["tokensOut"],
-                            env["durationMs"], env["ledger"])
+                            env["durationMs"], env["ledger"], env["tools"])
                 ok, value = True, env
             except BaseException as e:  # noqa: BLE001
                 logger.exception("turn failed role=%s wf=%s", req.get("role"), req.get("wf"))

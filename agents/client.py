@@ -105,11 +105,22 @@ def session_id_for(wf: str) -> str:
     return "ironclad-" + re.sub(r"[^A-Za-z0-9_.:-]", "-", wf)[:100]
 
 
+def turn_title(role: str, claim_id: str, wf: str, idem_key: str | None, step: str | None = None,
+               attempt: int | None = None) -> str:
+    """First line of the message = the Nasiko turn title. graph/app.py parses it with
+    its `[role] ... idemKey=<key>` regex, so step/attempt go before `wf=` and idemKey stays last."""
+    where = "".join(f" {k}={v}" for k, v in (("step", step), ("attempt", attempt)) if v is not None)
+    return f"[{role}] claim {claim_id}{where} wf={wf} idemKey={idem_key}"
+
+
 def run_agent(role: str, *, wf: str, claim_id: str, payload: dict, idem_key: str | None,
-              timeout_s: float = 300) -> dict:
+              timeout_s: float = 300, step: str | None = None, attempt: int | None = None) -> dict:
+    """step/attempt (optional): the Diagrid step and the Relate attempt number, shown in the Nasiko
+    turn title and on the agent's span. Without them the message is exactly as before."""
     if role not in ROLES:
         raise ValueError(f"unknown role {role!r}")
     req = {"role": role, "wf": wf, "claimId": claim_id, "payload": payload or {}, "idemKey": idem_key}
+    req.update({k: v for k, v in (("step", step), ("attempt", attempt)) if v is not None})
     trace_id = uuid.uuid4().hex  # our trace id becomes the Nasiko flow id, so it is known before the call
     traceparent = f"00-{trace_id}-{uuid.uuid4().hex[:16]}-01"
     session_id = session_id_for(wf)
@@ -124,7 +135,7 @@ def run_agent(role: str, *, wf: str, claim_id: str, payload: dict, idem_key: str
                 "messageId": uuid.uuid4().hex,
                 "contextId": session_id,
                 "parts": [
-                    {"kind": "text", "text": f"[{role}] claim {claim_id} wf={wf} idemKey={idem_key}\n{json.dumps(req)}"},
+                    {"kind": "text", "text": f"{turn_title(role, claim_id, wf, idem_key, step, attempt)}\n{json.dumps(req)}"},
                     {"kind": "data", "data": req},
                 ],
             },
@@ -152,6 +163,7 @@ def run_agent(role: str, *, wf: str, claim_id: str, payload: dict, idem_key: str
         "llmCalls": env.get("llmCalls"),
         "durationMs": env.get("durationMs"),
         "ledger": env.get("ledger"),
+        "tools": env.get("tools"),  # {via: nasiko-mcp|http, mcp, fallback, denied}
     }
 
 

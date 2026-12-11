@@ -1,8 +1,11 @@
 """Ironclad Claims agents: intake, investigator crew, communicator.
 
-Each role is a CrewAI crew whose tools call the Ironclad graph service (Relate). After a role
-finishes, and an idempotency key was given, the agent itself writes the result to the graph
-ledger before it returns, so an orchestrator that died mid-request finds the result there.
+Each role is a CrewAI crew whose tools query the Ironclad graph (Relate). Inside Nasiko the tools go
+through Nasiko's MCP gateway to the `ironclad-relate` MCP server, so every call is checked against
+the agent's access policy and recorded by Nasiko; elsewhere (or if the gateway fails) they call the
+graph service directly. After a role finishes, and an idempotency key was given, the agent itself
+writes the result to the graph ledger before it returns, so an orchestrator that died mid-request
+finds the result there.
 """
 
 from __future__ import annotations
@@ -12,37 +15,30 @@ import logging
 import os
 import re
 import time
+import uuid
 from typing import Any
 
 import httpx
 from crewai import LLM, Agent, Crew, Process, Task
 from crewai.tools import tool
 
+import relate_tools
+from relate_tools import GRAPH_URL  # noqa: F401  (logged by __main__)
+from relate_tools import graph as _graph
+
 logger = logging.getLogger("ironclad")
 
-GRAPH_URL = os.getenv("IRONCLAD_GRAPH_URL", "http://host.docker.internal:7400").rstrip("/")
 MODEL = os.getenv("IRONCLAD_MODEL", "claude-opus-5-5")
 MAX_TOKENS = int(os.getenv("IRONCLAD_MAX_TOKENS", "8000"))
 STEP_FOR_ROLE = {"intake": "intake", "investigator": "investigate", "communicator": "notify"}
 
-_http = httpx.Client(base_url=GRAPH_URL, timeout=30)
-
-
-# ---------------------------------------------------------------- graph service calls
-
-def _graph(method: str, path: str, **kw: Any) -> Any:
-    # Every graph write is a MERGE, so retrying through a graph-service restart (~seconds) is safe.
-    for attempt in range(8):
-        try:
-            r = _http.request(method, path, **kw)
-            if r.status_code < 500:
-                break
-        except httpx.TransportError:
-            if attempt == 7:
-                raise
-        time.sleep(min(0.5 * 2**attempt, 4))
-    r.raise_for_status()
-    return r.json()
+# Nasiko injects MCP_GATEWAY_URL/TOKEN into every deployed agent; deploy.py adds the connector id.
+MCP_URL = os.getenv("MCP_GATEWAY_URL", "")
+MCP_TOKEN = os.getenv("MCP_GATEWAY_TOKEN", "")
+# The gateway names a connector's tools `<first 16 hex of its id>__<tool>` (mcp-gateway types.rs).
+MCP_PREFIX = os.getenv("IRONCLAD_MCP_CONNECTOR_ID", "").replace("-", "")[:16]
+TOOL_BLOCKED, TOOL_ASK = -32000, -32001  # the gateway's policy answers (mcp-gateway types.rs `codes`)
+_mcp_http = httpx.Client(timeout=httpx.Timeout(90, connect=10))
 
 
 def write_evidence(claim_id: str, kind: str, text: str, source: str, wf: str, step: str) -> str:
@@ -54,40 +50,74 @@ def ledger_complete(key: str, result: dict) -> dict:
     return _graph("POST", "/ledger/complete", json={"key": key, "resultJson": json.dumps(result)})
 
 
-# ---------------------------------------------------------------- CrewAI tools (graph-backed)
+# ---------------------------------------------------------------- CrewAI tools (via Nasiko's MCP gateway)
 
-@tool("get_claim")
-def get_claim(claim_id: str) -> str:
-    """Fetch one insurance claim from the claims graph: amount, type, incident date, narrative,
-    claimant, phones, address, repair shop and payout bank account. Input: a claim id like CLM-1017."""
-    return json.dumps(_graph("GET", f"/claims/{claim_id.strip()}"))
+class ToolDenied(Exception):
+    """Nasiko's access policy refused the call (blocked, or needs approval)."""
 
 
-@tool("detect_fraud_ring")
-def detect_fraud_ring(claim_id: str) -> str:
-    """Run multi-hop fraud-ring detection in the graph for a claim. Returns ring members (claim ids),
-    the identifiers they share (bank accounts, phones, addresses, repair shops), a 0..1 ring score,
-    risk level, combined exposure and an explanation. Input: a claim id like CLM-1017."""
-    ring = _graph("POST", f"/claims/{claim_id.strip()}/ring")
-    ring.pop("links", None)  # pairwise links repeat `shared`; keep the tool result compact
-    return json.dumps(ring)
+def _mcp_call(name: str, args: dict, traceparent: str) -> str:
+    """tools/call through Nasiko's gateway. The traceparent names the Nasiko flow of this turn: the
+    gateway resolves the user from it and requires this agent to be a participant of that flow."""
+    rpc = {"jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": "tools/call",
+           "params": {"name": f"{MCP_PREFIX}__{name}", "arguments": args}}
+    r = _mcp_http.post(MCP_URL, json=rpc, headers={"Authorization": f"Bearer {MCP_TOKEN}", "traceparent": traceparent})
+    r.raise_for_status()
+    body = r.json()
+    err = body.get("error")
+    if err:
+        if err.get("code") in (TOOL_BLOCKED, TOOL_ASK):
+            raise ToolDenied(err.get("message") or "denied")
+        raise RuntimeError(f"gateway error {err.get('code')}: {str(err.get('message'))[:200]}")
+    content = (body.get("result") or {}).get("content") or []
+    return "\n".join(p.get("text", "") for p in content if p.get("type") == "text")
 
 
-@tool("claim_graph")
-def claim_graph(claim_id: str, hops: int = 3) -> str:
-    """Explore the neighbourhood of a claim in the graph up to N hops (1-4): every connected claim,
-    person, phone, address, repair shop and bank account, and how they connect. Input: claim id, hops."""
-    g = _graph("GET", f"/claims/{claim_id.strip()}/graph", params={"hops": max(1, min(int(hops), 4))})
-    nodes = [f"{n['id']} ({n.get('caption', '')})" for n in g.get("nodes", [])]
-    edges = [f"{e['from']} -{e['type']}-> {e['to']}" for e in g.get("edges", [])]
-    return "NODES:\n" + "\n".join(nodes) + "\nEDGES:\n" + "\n".join(edges)
+def turn_tools(traceparent: str | None, stats: dict) -> dict:
+    """This turn's CrewAI tools, bound to its traceparent (turns can run concurrently)."""
+    via_mcp = bool(MCP_URL and MCP_TOKEN and MCP_PREFIX and traceparent)
+    stats.update(via="nasiko-mcp" if via_mcp else "http", mcp=0, fallback=0, denied=0)
+    try:  # run tool calls in this turn's OTel context, so instrumented httpx keeps the flow's trace id
+        from opentelemetry import context as otel_context
+        otel_ctx = otel_context.get_current()
+    except ImportError:
+        otel_context = otel_ctx = None
 
+    def call(name: str, **args: Any) -> str:
+        if via_mcp:
+            token = otel_context.attach(otel_ctx) if otel_context else None
+            try:
+                text = _mcp_call(name, args, traceparent)
+                stats["mcp"] += 1
+                return text
+            except ToolDenied as e:  # a policy decision: tell the model, never route around it
+                stats["denied"] += 1
+                return f"Refused by Nasiko MCP gateway policy: {e}"
+            except Exception as e:  # noqa: BLE001 - gateway unreachable/misconfigured: keep the claim moving
+                stats["fallback"] += 1
+                stats["lastError"] = str(e)[:200]
+                logger.warning("MCP gateway call %s failed (%s); calling the graph directly", name, e)
+            finally:
+                if token is not None:
+                    otel_context.detach(token)
+        return relate_tools.TOOLS[name](**args)
 
-@tool("search_precedents")
-def search_precedents(query: str) -> str:
-    """Full-text search over past claim decisions (precedents). Returns the closest past cases with
-    their summary and outcome. Input: a short description of the pattern, e.g. 'shared bank account body shop'."""
-    return json.dumps(_graph("GET", "/precedents", params={"q": query, "limit": 4}))
+    def get_claim(claim_id: str) -> str:
+        return call("get_claim", claim_id=claim_id)
+
+    def detect_fraud_ring(claim_id: str) -> str:
+        return call("detect_fraud_ring", claim_id=claim_id)
+
+    def claim_graph(claim_id: str, hops: int = 3) -> str:
+        return call("claim_graph", claim_id=claim_id, hops=hops)
+
+    def search_precedents(query: str) -> str:
+        return call("search_precedents", query=query)
+
+    fns = (get_claim, detect_fraud_ring, claim_graph, search_precedents)
+    for f in fns:
+        f.__doc__ = relate_tools.TOOLS[f.__name__].__doc__  # one description for both paths
+    return {f.__name__: tool(f.__name__)(f) for f in fns}
 
 
 # ---------------------------------------------------------------- helpers
@@ -129,14 +159,14 @@ def _usage(crew_output: Any) -> tuple[int, int, int]:
 
 # ---------------------------------------------------------------- roles
 
-def run_intake(claim_id: str, wf: str, payload: dict, llm_factory) -> tuple[dict, Any]:
+def run_intake(claim_id: str, wf: str, payload: dict, llm_factory, tools: dict) -> tuple[dict, Any]:
     analyst = Agent(
         role="Claims Intake Analyst",
         goal="Read a new insurance claim and extract the parties, assets and every fraud red flag.",
         backstory="Ten years on a busy auto and property claims desk. You read narratives closely and "
         "notice the details that do not add up: recent cash purchases, third-party payout accounts, "
         "witnesses who show up on other claims, convenient repair shops.",
-        tools=[get_claim],
+        tools=[tools["get_claim"]],
         llm=llm_factory(),
         max_iter=3,
         allow_delegation=False,
@@ -167,13 +197,13 @@ def run_intake(claim_id: str, wf: str, payload: dict, llm_factory) -> tuple[dict
     return {"summary": data.get("summary", ""), "redFlags": red_flags, "entities": entities, "evidenceIds": ev_ids}, out
 
 
-def run_investigator(claim_id: str, wf: str, payload: dict, llm_factory) -> tuple[dict, Any]:
+def run_investigator(claim_id: str, wf: str, payload: dict, llm_factory, tools: dict) -> tuple[dict, Any]:
     analyst = Agent(
         role="Graph Analyst",
         goal="Map the network around a claim in the claims graph and establish whether it belongs to an organized ring.",
         backstory="You are a link-analysis specialist in a special investigations unit. You never assert a "
         "connection you have not seen in the graph; you query it.",
-        tools=[detect_fraud_ring, claim_graph, get_claim],
+        tools=[tools["detect_fraud_ring"], tools["claim_graph"], tools["get_claim"]],
         llm=llm_factory(),
         max_iter=4,
         allow_delegation=False,
@@ -184,7 +214,7 @@ def run_investigator(claim_id: str, wf: str, payload: dict, llm_factory) -> tupl
         goal="Decide whether a claim should be approved or denied and referred to the SIU, with evidence.",
         backstory="A senior fraud investigator. You weigh the graph analyst's findings against how similar "
         "past cases were decided, and you write rationales an adjuster can defend.",
-        tools=[search_precedents, get_claim],
+        tools=[tools["search_precedents"], tools["get_claim"]],
         llm=llm_factory(),
         max_iter=4,
         allow_delegation=False,
@@ -238,13 +268,13 @@ def run_investigator(claim_id: str, wf: str, payload: dict, llm_factory) -> tupl
     return result, out
 
 
-def run_communicator(claim_id: str, wf: str, payload: dict, llm_factory) -> tuple[dict, Any]:
+def run_communicator(claim_id: str, wf: str, payload: dict, llm_factory, tools: dict) -> tuple[dict, Any]:
     writer = Agent(
         role="Claims Communicator",
         goal="Write clear, respectful, legally careful letters to claimants about their claim decision.",
         backstory="You write customer letters for an insurer's claims department: plain language, no jargon, "
         "never accusatory, always stating next steps and how to appeal.",
-        tools=[get_claim],
+        tools=[tools["get_claim"]],
         llm=llm_factory(),
         max_iter=3,
         allow_delegation=False,
@@ -278,7 +308,9 @@ def run_role(req: dict, traceparent: str | None = None) -> dict:
     claim_id, wf = req["claimId"], req.get("wf") or "adhoc"
     idem_key = req.get("idemKey")
     t0 = time.time()
-    result, out = ROLES[role](claim_id, wf, req.get("payload") or {}, lambda: make_llm(traceparent))
+    tool_stats: dict = {}
+    tools = turn_tools(traceparent, tool_stats)
+    result, out = ROLES[role](claim_id, wf, req.get("payload") or {}, lambda: make_llm(traceparent), tools)
     tokens_in, tokens_out, calls = _usage(out)
     ledger = None
     if idem_key:  # written before returning, so a dead caller's retry finds it
@@ -293,4 +325,5 @@ def run_role(req: dict, traceparent: str | None = None) -> dict:
         "idemKey": idem_key,
         "ledger": "written" if ledger and not ledger.get("alreadyDone") else ("already_done" if ledger else "skipped"),
         "model": MODEL,
+        "tools": tool_stats,  # {via: nasiko-mcp|http, mcp, fallback, denied}: how this turn's tool calls were served
     }

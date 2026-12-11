@@ -3,6 +3,8 @@
     uv run python verify.py roles   # intake -> investigator -> communicator on CLM-1017, with idemKeys
     uv run python verify.py kill    # start investigator in a child process, kill it after 3 s,
                                     # show the agent still finished and wrote the ledger
+    uv run python verify.py offline # no LLM: title format + tool routing (gateway / refusal / fallback)
+    uv run python verify.py mcp     # one intake call (~$0.02): tools via Nasiko's MCP gateway, spans in Nasiko
 """
 
 import json
@@ -95,5 +97,81 @@ def kill() -> None:
     raise SystemExit("ledger never completed: the agent did not survive the caller's death")
 
 
+def tool_spans(trace_id: str) -> list[str]:
+    """The execute_tool spans Nasiko recorded in one turn's trace (the MCP gateway writes them)."""
+    r = client.nasiko_request("GET", f"/api/observability/trace/{trace_id}", timeout=60)
+    if r.status_code != 200:
+        return [f"HTTP {r.status_code}"]
+    found = []
+
+    def walk(span: dict) -> None:
+        kids = span.get("children") or []
+        # The gateway records each call as two spans (route + protocol layer); the protocol one has an
+        # `mcp.backend <server>` child when the call was forwarded, none when policy refused it.
+        if span.get("operation") == "execute_tool":
+            backend = ", ".join(k["name"] for k in kids if k.get("name", "").startswith("mcp.backend")) or "(no backend call)"
+            found.append(f"{span['name']} -> {backend} [{span.get('status_code')}, {span.get('latency_ms')} ms]")
+        for child in kids:
+            walk(child)
+
+    body = r.json()
+    body = body.get("data", body)
+    for span in body.get("trace", body).get("spans") or []:
+        walk(span)
+    return found
+
+
+def mcp(role: str = "intake", claim: str = "CLM-1003") -> None:
+    """One real role call (intake ~$0.02): its tools must go through Nasiko's MCP gateway, and Nasiko
+    must show the calls as execute_tool spans in the turn's trace."""
+    wf = f"mcp-check-{int(time.time())}"
+    res = client.run_agent(role, wf=wf, claim_id=claim, payload={}, idem_key=None)
+    print(f"{role}: tools={res['tools']} tokens={res['tokensIn']}/{res['tokensOut']} trace={res['traceId']}")
+    print(f"  session: {res['nasikoUrl']}")
+    time.sleep(8)  # spans reach Tempo through the collector's batch
+    for line in tool_spans(res["traceId"]):
+        print("  nasiko span:", line)
+    assert res["tools"]["via"] == "nasiko-mcp" and res["tools"]["mcp"] > 0 and not res["tools"]["fallback"], res["tools"]
+
+
+def offline() -> None:
+    """No LLM, no Nasiko: the turn title stays parseable by graph/app.py, and turn tools route
+    gateway -> policy refusal / direct-graph fallback as designed (needs the graph on :7400)."""
+    import re
+
+    title = re.compile(r"^\[(?P<role>[a-z_]+)\].*?idemKey=(?P<key>\S+)", re.S)  # graph/app.py _TURN_TITLE
+    assert client.turn_title("intake", CLAIM, "w", "w:intake") == f"[intake] claim {CLAIM} wf=w idemKey=w:intake"
+    m = title.match(client.turn_title("investigator", CLAIM, "w", "w:investigate", "investigate", 2) + "\n{}")
+    assert (m["role"], m["key"]) == ("investigator", "w:investigate"), m
+    os.environ["IRONCLAD_GRAPH_URL"] = GRAPH
+    sys.path.insert(0, str(client.HERE / "src"))
+    import ironclad
+
+    tp = "00-" + "ab" * 16 + "-" + "cd" * 8 + "-01"
+    st: dict = {}
+    assert CLAIM in ironclad.turn_tools(tp, st)["get_claim"].run(claim_id=CLAIM) and st["via"] == "http", st
+    ironclad.MCP_URL, ironclad.MCP_TOKEN, ironclad.MCP_PREFIX = "http://gw/api/mcp", "t", "0123456789abcdef"
+    seen = []
+    ironclad._mcp_call = lambda name, args, t: seen.append((name, args, t)) or "via-mcp"
+    st = {}
+    assert ironclad.turn_tools(tp, st)["claim_graph"].run(claim_id=CLAIM, hops=2) == "via-mcp"
+    assert seen == [("claim_graph", {"claim_id": CLAIM, "hops": 2}, tp)] and st["mcp"] == 1, (seen, st)
+
+    def deny(*_):
+        raise ironclad.ToolDenied("blocked")
+
+    def fail(*_):
+        raise RuntimeError("gateway 503")
+
+    ironclad._mcp_call, st = deny, {}
+    out = ironclad.turn_tools(tp, st)["detect_fraud_ring"].run(claim_id=CLAIM)
+    assert out.startswith("Refused by Nasiko") and (st["denied"], st["fallback"]) == (1, 0), st  # never routed around
+    ironclad._mcp_call, st = fail, {}
+    assert "PRE-" in ironclad.turn_tools(tp, st)["search_precedents"].run(query="shared bank account")
+    assert st["fallback"] == 1, st
+    print("offline checks OK")
+
+
 if __name__ == "__main__":
-    {"roles": roles, "kill": kill}[sys.argv[1] if len(sys.argv) > 1 else "roles"]()
+    cmd, *rest = sys.argv[1:] or ["roles"]
+    {"roles": roles, "kill": kill, "offline": offline, "mcp": mcp}[cmd](*rest)
