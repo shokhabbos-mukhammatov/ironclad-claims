@@ -172,6 +172,19 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
             </DropdownMenu>
           </div>
         </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.05] px-5 py-2">
+        <ChaosBar
+          d={d}
+          workerAlive={w.alive}
+          onKill={() => say(actions.kill())}
+          onKillDuring={(s) => say(actions.killDuring(s))}
+          onRateLimit={() => say(actions.rateLimit(2))}
+          onKillAfterPayout={() => say(actions.killAfterPayout())}
+        />
+        {!snap.graphServiceUp && phase === "live" && (
+          <span className="rounded-md border border-crash/40 bg-crash/10 px-3 py-1.5 text-[0.82rem] text-red-200">Graph service unreachable on :7400, showing the last data received</span>
+        )}
+      </div>
       </header>
 
       {/* crash / recovery banner */}
@@ -227,21 +240,7 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
         )}
       </AnimatePresence>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4">
-        <ChaosBar
-          d={d}
-          workerAlive={w.alive}
-          onKill={() => say(actions.kill())}
-          onKillDuring={(s) => say(actions.killDuring(s))}
-          onRateLimit={() => say(actions.rateLimit(2))}
-          onKillAfterPayout={() => say(actions.killAfterPayout())}
-        />
-        {!snap.graphServiceUp && phase === "live" && (
-          <span className="rounded-md border border-crash/40 bg-crash/10 px-3 py-1.5 text-[0.82rem] text-red-200">Graph service unreachable on :7400, showing the last data received</span>
-        )}
-      </div>
-
-      <div className="grid grid-cols-12 gap-4 px-5 pt-3">
+      <div className="grid grid-cols-12 gap-4 px-5 pt-4">
         <div className="col-span-12 xl:col-span-8">
           <Timeline d={d} now={now} live={!d.finished} />
         </div>
