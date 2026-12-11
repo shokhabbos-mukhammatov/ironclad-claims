@@ -34,8 +34,42 @@ def spike_approval(ctx: wf.DaprWorkflowContext, inp: dict):
     return {"a": a, "decision": decision, "b": b}
 
 
+# Spike 2: child workflows on Diagrid. POST /fan/{id}?n=2&sleep=10 -> parent fans out n children
+# (instance ids "<id>:c<i>"), each runs a short step then a slow step; fan-in runs one last step.
+@wfr.activity(name="spike_slow")
+def spike_slow(ctx, inp: dict) -> str:
+    print(f">>> slow {inp['n']} START pid={os.getpid()}", flush=True)
+    time.sleep(inp["sleep"])
+    print(f">>> slow {inp['n']} DONE pid={os.getpid()}", flush=True)
+    return f"slow{inp['n']}@{os.getpid()}"
+
+
+@wfr.workflow(name="spike_child")
+def spike_child(ctx: wf.DaprWorkflowContext, inp: dict):
+    a = yield ctx.call_activity(spike_step, input=f"child{inp['n']}-first")
+    b = yield ctx.call_activity(spike_slow, input=inp)
+    return {"n": inp["n"], "a": a, "b": b}
+
+
+@wfr.workflow(name="spike_fanout")
+def spike_fanout(ctx: wf.DaprWorkflowContext, inp: dict):
+    kids = [ctx.call_child_workflow(spike_child, input={"n": i, "sleep": inp["sleep"] + 4 * i},
+                                    instance_id=f"{ctx.instance_id}:c{i}") for i in range(inp["n"])]
+    res = yield wf.when_all(kids)
+    last = yield ctx.call_activity(spike_step, input="fan-in")
+    return {"children": res, "last": last}
+
+
 app = FastAPI()
 client: wf.DaprWorkflowClient | None = None
+
+
+@app.post("/fan/{iid}")
+def fan(iid: str, n: int = 2, sleep: int = 10):
+    if client.get_workflow_state(iid) is not None:
+        return {"id": iid, "attached": True}
+    client.schedule_new_workflow(spike_fanout, input={"n": n, "sleep": sleep}, instance_id=iid)
+    return {"id": iid, "attached": False}
 
 
 @app.on_event("startup")

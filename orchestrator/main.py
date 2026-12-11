@@ -25,9 +25,12 @@ APPROVAL_THRESHOLD = float(os.getenv("IRONCLAD_APPROVAL_THRESHOLD", "10000"))
 APPROVAL_TIMEOUT = timedelta(seconds=float(os.getenv("IRONCLAD_APPROVAL_TIMEOUT_S", "600")))
 # How long a re-executed step waits for an agent that a crashed worker started, before running it again.
 LEDGER_WAIT_S = float(os.getenv("IRONCLAD_LEDGER_WAIT_S", "150"))
+# Ring sweep: how many member investigations (child workflows) run at once.
+SWEEP_PARALLEL = max(1, int(os.getenv("IRONCLAD_SWEEP_PARALLEL", "5")))
 PID = os.getpid()
 OWNER = f"pid:{PID}"
-STEPS = ["ingest_claim", "intake", "detect_ring", "investigate", "adjuster_gate", "settle", "notify"]
+STEPS = ["ingest_claim", "intake", "detect_ring", "investigate", "adjuster_gate", "settle", "notify",
+         "resolve_ring", "record_recommendation", "refer_ring", "settle_ring"]
 
 RETRY = wf.RetryPolicy(
     first_retry_interval=timedelta(seconds=2),
@@ -65,7 +68,7 @@ if AGENTS_MODE in ("local", "nasiko"):
     sys.path.insert(0, os.getenv("IRONCLAD_AGENTS_DIR", os.path.join(os.path.dirname(__file__), "..", "agents")))
     from client import run_agent  # noqa: E402  (agents/client.py, written by the agents workstream)
 else:
-    def run_agent(role, *, wf, claim_id, payload, idem_key, timeout_s=300):
+    def run_agent(role, *, wf, claim_id, payload, idem_key, timeout_s=300, **_):
         """Stub used until the real agents exist: runs in-process, so a crash kills it too."""
         delay = {"intake": 3, "investigator": 15, "communicator": 3}[role]
         log(f"[stub agent] {role} thinking for {delay}s")
@@ -103,7 +106,7 @@ def agent_step(inp: dict, step: str, role: str, payload: dict) -> tuple[dict, di
             chaos["rate_limit"] -= 1
             raise RuntimeError("429 Too Many Requests (injected by chaos menu)")
     out = run_agent(role, wf=inp["wf"], claim_id=inp["claimId"], payload=payload,
-                    idem_key=key if inp["mode"] == "durable" else None)
+                    idem_key=key if inp["mode"] == "durable" else None, step=step, attempt=inp.get("attempt"))
     return out["result"], {"tokensIn": out.get("tokensIn", 0), "tokensOut": out.get("tokensOut", 0),
                            "note": out.get("nasikoUrl") or ""}
 
@@ -138,7 +141,7 @@ def tracked(step: str):
             log(f"{step} attempt {a['attempt']} START (pid {PID})")
             maybe_kill(step, inp["wf"])
             try:
-                out, meta = fn(inp)
+                out, meta = fn({**inp, "attempt": a["attempt"]})  # attempt shows in the Nasiko turn title
             except Exception as e:
                 graph("POST", f"/attempts/{a['attemptId']}/end",
                       {"status": "failed", "tokensIn": 0, "tokensOut": 0, "ledgerHit": False, "note": str(e)[:300]})
@@ -206,6 +209,68 @@ def notify(inp):
                       {"decision": inp["outcome"], "rationale": inp["rationale"], "amount": inp["amount"]})
 
 
+@tracked("record_recommendation")
+def record_recommendation(inp):
+    rec = inp["recommendation"]
+    graph("POST", f"/runs/{inp['wf']}/recommendation", {"recommendation": rec.get("recommendation"),
+          "confidence": rec.get("confidence"), "rationale": (rec.get("rationale") or "")[:2000]})
+    return {}, {}
+
+
+@tracked("resolve_ring")
+def resolve_ring(inp):
+    graph("POST", f"/claims/{inp['claimId']}/resolve", ok404=True)
+    ring = graph("POST", f"/claims/{inp['claimId']}/ring")
+    members = ring.get("members") or []
+    out = {"members": members, "ringKey": "ring:" + ",".join(sorted(members)), "score": ring.get("score", 0),
+           "totalAmount": ring.get("totalAmount", 0)}
+    if members:
+        graph("POST", "/sweeps", {"wf": inp["wf"], "claimId": inp["claimId"], **out})
+    return out, {"note": f"{len(members)}-claim ring, score {out['score']}"}
+
+
+@tracked("refer_ring")
+def refer_ring(inp):
+    ring, kids = inp["ring"], inp["children"]
+    referred = [c["claimId"] for c in kids if c["recommendation"] == "deny_refer"]
+    summary = (f"Fraud ring of {len(kids)} claims ({', '.join(c['claimId'] for c in kids)}), combined exposure "
+               f"${ring['totalAmount']:,.0f}, ring score {ring['score']}. {len(referred)} of {len(kids)} independent "
+               f"investigations recommend deny and refer to SIU.")
+    r = graph("POST", "/referrals", {"ringKey": ring["ringKey"], "wf": inp["wf"], "claimId": inp["claimId"],
+                                     "members": ring["members"], "referredClaims": referred, "score": ring["score"],
+                                     "totalAmount": ring["totalAmount"], "summary": summary})
+    return ({"ringKey": ring["ringKey"], "created": r["created"], "summary": summary, "referredClaims": referred},
+            {"note": "referral written" if r["created"] else f"referral already existed (duplicateAttempts={r['duplicateAttempts']})"})
+
+
+@tracked("settle_ring")
+def settle_ring(inp):
+    d = inp["decision"]
+    outcome = "approved" if d["approved"] else "denied-referred"
+    payouts = 0
+    for c in inp["children"]:  # every write is idempotent (decision id = content hash, payout = MERGE on claimId)
+        graph("POST", "/decisions", {"claimId": c["claimId"], "wf": c["wf"], "outcome": outcome,
+                                     "rationale": f"{d['approver']} (ring sweep {inp['wf']}): {c.get('rationale') or ''}"[:2000],
+                                     "evidenceIds": c.get("evidenceIds") or []})
+        if d["approved"]:
+            payouts += graph("POST", "/payouts", {"claimId": c["claimId"], "amount": c["amount"],
+                                                  "approvedBy": d["approver"], "wf": c["wf"]})["created"]
+    status = "dismissed" if d["approved"] else "escalated" if d["approver"].startswith("timeout") else "confirmed"
+    graph("POST", "/referrals/status", {"ringKey": inp["ringKey"], "status": status, "approver": d["approver"]})
+    return {"outcome": outcome, "referralStatus": status, "payouts": payouts}, {}
+
+
+def ask_adjuster(ctx: wf.DaprWorkflowContext, base: dict):
+    """Durable human gate: an external event raced against an escalation timer (use with `yield from`)."""
+    yield ctx.call_activity(adjuster_gate, input=base, retry_policy=RETRY)
+    answer = ctx.wait_for_external_event("adjuster_decision")
+    timeout = ctx.create_timer(APPROVAL_TIMEOUT)
+    winner = yield wf.when_any([answer, timeout])
+    if winner == answer:
+        return answer.get_result()
+    return {"approved": False, "approver": "timeout-escalated-to-senior-adjuster"}  # never pay without a human
+
+
 @wfr.workflow(name="claim_investigation")
 def claim_investigation(ctx: wf.DaprWorkflowContext, inp: dict):
     base = {"wf": ctx.instance_id, "claimId": inp["claimId"], "mode": inp["mode"]}
@@ -214,16 +279,15 @@ def claim_investigation(ctx: wf.DaprWorkflowContext, inp: dict):
     ring = yield ctx.call_activity(detect_ring, input=base, retry_policy=RETRY)
     rec = yield ctx.call_activity(investigate, input={**base, "ring": ring, "intake": intake_res}, retry_policy=RETRY)
 
+    if inp.get("sweep"):  # child of a ring sweep: the parent holds one adjuster gate for the whole ring
+        yield ctx.call_activity(record_recommendation, input={**base, "recommendation": rec}, retry_policy=RETRY)
+        return {"wf": ctx.instance_id, "claimId": inp["claimId"], "amount": claim["amount"],
+                "recommendation": rec.get("recommendation"), "confidence": rec.get("confidence"),
+                "rationale": rec.get("rationale", ""), "evidenceIds": rec.get("evidenceIds", [])}
+
     auto_ok = rec["recommendation"] == "approve"
     if claim["amount"] >= APPROVAL_THRESHOLD or ring["score"] >= 0.3:
-        yield ctx.call_activity(adjuster_gate, input=base, retry_policy=RETRY)
-        answer = ctx.wait_for_external_event("adjuster_decision")
-        timeout = ctx.create_timer(APPROVAL_TIMEOUT)
-        winner = yield wf.when_any([answer, timeout])
-        if winner == answer:
-            decision = answer.get_result()
-        else:  # nobody answered in time: escalate, and never pay without a human
-            decision = {"approved": False, "approver": "timeout-escalated-to-senior-adjuster"}
+        decision = yield from ask_adjuster(ctx, base)
     else:
         decision = {"approved": auto_ok, "approver": "auto"}
 
@@ -233,6 +297,33 @@ def claim_investigation(ctx: wf.DaprWorkflowContext, inp: dict):
                                            "rationale": rec.get("rationale", "")}, retry_policy=RETRY)
     return {"claimId": inp["claimId"], "recommendation": rec.get("recommendation"),
             "decision": decision, "outcome": settled["outcome"], "payout": settled["payout"]}
+
+
+@wfr.workflow(name="ring_sweep")
+def ring_sweep(ctx: wf.DaprWorkflowContext, inp: dict):
+    """Fan out one child claim_investigation per ring member, fan in, then ONE referral and ONE adjuster gate."""
+    base = {"wf": ctx.instance_id, "claimId": inp["claimId"], "mode": "durable"}
+    ring = yield ctx.call_activity(resolve_ring, input=base, retry_policy=RETRY)
+    if len(ring["members"]) < 2:
+        return {"claimId": inp["claimId"], "members": [], "referral": None}
+    tasks = []
+    for m in ring["members"]:
+        running = [t for t in tasks if not t.is_complete]
+        if len(running) >= SWEEP_PARALLEL:  # bounded fan-out: wait for a slot
+            yield wf.when_any(running)
+        tasks.append(ctx.call_child_workflow(claim_investigation, instance_id=f"{ctx.instance_id}:{m}",
+                                             input={"claimId": m, "mode": "durable", "sweep": ctx.instance_id}))
+    children = yield wf.when_all(tasks)
+
+    referral = yield ctx.call_activity(refer_ring, input={**base, "ring": ring, "children": children}, retry_policy=RETRY)
+    decision = yield from ask_adjuster(ctx, base)
+    settled = yield ctx.call_activity(settle_ring, input={**base, "decision": decision, "children": children,
+                                                          "ringKey": ring["ringKey"]}, retry_policy=RETRY)
+    yield ctx.call_activity(notify, input={**base, "outcome": settled["outcome"], "amount": ring["totalAmount"],
+                                           "rationale": referral["summary"]}, retry_policy=RETRY)
+    return {"claimId": inp["claimId"], "ringKey": ring["ringKey"], "members": ring["members"],
+            "recommendations": {c["claimId"]: c["recommendation"] for c in children},
+            "referral": referral, "decision": decision, **settled}
 
 
 # ---------------------------------------------------------------- HTTP API
@@ -274,6 +365,21 @@ def investigate_claim(claim_id: str, body: Investigate):
         return {"wf": wf_id, "attached": True}
     graph("POST", "/runs", {"wf": wf_id, "claimId": claim_id, "mode": body.mode})
     client.schedule_new_workflow(claim_investigation, input={"claimId": claim_id, "mode": body.mode}, instance_id=wf_id)
+    return {"wf": wf_id, "attached": False}
+
+
+class Sweep(BaseModel):
+    runId: str | None = None
+
+
+@app.post("/rings/{claim_id}/sweep")
+@app.post("/claims/{claim_id}/sweep")  # alias the UI built against
+def sweep_ring(claim_id: str, body: Sweep | None = None):
+    wf_id = f"sweep-{claim_id}-{(body and body.runId) or uuid.uuid4().hex[:6]}"
+    if client.get_workflow_state(wf_id, fetch_payloads=False) is not None:
+        return {"wf": wf_id, "attached": True}
+    graph("POST", "/sweeps", {"wf": wf_id, "claimId": claim_id})
+    client.schedule_new_workflow(ring_sweep, input={"claimId": claim_id}, instance_id=wf_id)
     return {"wf": wf_id, "attached": False}
 
 

@@ -230,6 +230,30 @@ def main() -> None:
           f"payout.dup={t['payout']['duplicateAttempts']} evidence={len(t['evidence'])} chaos={len(t['chaos'])}")
     check("timeline unknown wf -> 404", http.get("/runs/nope/timeline").status_code == 404)
 
+    sw, members = f"sweep-{DEMO}-selfcheck-{uuid.uuid4().hex[:6]}", sorted(RING_A)
+    rk = "ring:" + ",".join(members)
+    call("POST", "/sweeps", json={"wf": sw, "claimId": DEMO})
+    pending = call("GET", f"/sweeps/{sw}")
+    call("POST", "/sweeps", json={"wf": sw, "claimId": DEMO, "members": members, "ringKey": rk, "score": 0.97,
+                                  "totalAmount": 97050})
+    kid = f"{sw}:CLM-1004"
+    call("POST", "/attempts/start", json={"wf": kid, "step": "investigate", "pid": 333, "mode": "durable"})
+    call("POST", f"/runs/{sw}:CLM-1009/recommendation", json={"recommendation": "deny_refer", "confidence": 0.9})
+    ref = {"ringKey": rk, "wf": sw, "claimId": DEMO, "members": members, "referredClaims": ["CLM-1009"], "summary": "x"}
+    f1, f2 = call("POST", "/referrals", json=ref), call("POST", "/referrals", json=ref)
+    call("POST", "/referrals/status", json={"ringKey": rk, "status": "confirmed", "approver": "adjuster-1"})
+    v = call("GET", f"/sweeps/{sw}")
+    st = {c["claimId"]: c["status"] for c in v["children"]}
+    check("ring sweep: children, statuses, one referral",
+          pending["children"] == [] and [c["claimId"] for c in v["children"]] == members
+          and (st["CLM-1004"], st["CLM-1009"], st["CLM-1013"]) == ("running", "done", "pending")
+          and f1["created"] and not f2["created"] and f2["duplicateAttempts"] == 1
+          and v["referral"]["status"] == "confirmed" and v["parent"]["kind"] == "sweep",
+          f"children={st} referral created={f1['created']} then {f2['created']} dup={f2['duplicateAttempts']}")
+    check("SSE got sweep/recommendation/referral events", all(
+        sse.wait_for(lambda e, t=t: e[0] == t) is not None for t in ("sweep", "recommendation", "referral")))
+    check("sweep unknown wf -> 404", http.get("/sweeps/nope").status_code == 404)
+
     wid = f"selfcheck-worker-{uuid.uuid4().hex[:4]}"
     call("POST", "/worker/heartbeat", json={"id": wid, "pid": 4242})
     st1 = call("GET", "/worker/status")

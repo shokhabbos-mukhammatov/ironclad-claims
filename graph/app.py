@@ -34,7 +34,7 @@ SCHEMA = [
       for label, key in [("Claim", "id"), ("Person", "id"), ("Phone", "number"), ("Address", "line"),
                          ("Shop", "id"), ("BankAccount", "iban"), ("Evidence", "id"), ("Decision", "id"),
                          ("Precedent", "id"), ("Run", "wf"), ("StepAttempt", "id"), ("LedgerEntry", "key"),
-                         ("Payout", "claimId"), ("Worker", "id"), ("Chaos", "id")]),
+                         ("Payout", "claimId"), ("Worker", "id"), ("Chaos", "id"), ("Referral", "ringKey")]),
     "CREATE FULLTEXT INDEX precedent_summary IF NOT EXISTS FOR (n:Precedent) ON EACH [n.summary]",
     # Identity resolution: blocking-key indexes plus a full-text index for person-name candidates.
     *(f"CREATE INDEX {label.lower()}_norm IF NOT EXISTS FOR (n:{label}) ON (n.norm)"
@@ -46,7 +46,8 @@ SCHEMA = [
 # Key property per label, used to give graph nodes stable ids like "Phone:+1 415-555-0142".
 KEY = {"Claim": "id", "Person": "id", "Phone": "number", "Address": "line", "Shop": "id",
        "BankAccount": "iban", "Evidence": "id", "Decision": "id", "Precedent": "id", "Run": "wf",
-       "StepAttempt": "id", "LedgerEntry": "key", "Payout": "claimId", "Worker": "id", "Chaos": "id"}
+       "StepAttempt": "id", "LedgerEntry": "key", "Payout": "claimId", "Worker": "id", "Chaos": "id",
+       "Referral": "ringKey"}
 CAPTION = {"Person": "name", "Shop": "name", "Evidence": "kind", "Decision": "outcome"}
 
 # ---------------------------------------------------------------- Relate access (one thread)
@@ -848,6 +849,163 @@ async def timeline(wf: str):
     return await db(_timeline, wf)
 
 
+# ---------------------------------------------------------------- ring sweeps
+# A sweep is a parent Run {kind: 'sweep'} plus one child Run {sweep: <parent wf>} per ring member
+# (child wf = "<parent wf>:<claimId>", the Diagrid child-workflow instance id). One Referral per ring.
+
+class SweepIn(BaseModel):
+    wf: str
+    claimId: str
+    members: list[str] = []
+    ringKey: str | None = None
+    score: float | None = None
+    totalAmount: float | None = None
+
+
+def _upsert_sweep(b: SweepIn) -> dict:
+    need_claim(b.claimId)
+    now = now_ms()
+    q("""MERGE (r:Run {wf: $wf}) ON CREATE SET r.claimId = $claimId, r.mode = 'durable', r.startedAt = $now
+         SET r.kind = 'sweep', r.claimId = coalesce(r.claimId, $claimId)""", wf=b.wf, claimId=b.claimId, now=now)
+    if b.members:
+        q("MATCH (r:Run {wf: $wf}) SET r.members = $members, r.ringKey = $ringKey, r.score = $score, r.totalAmount = $total",
+          wf=b.wf, members=b.members, ringKey=b.ringKey, score=b.score, total=b.totalAmount)
+        q("""UNWIND $rows AS x MERGE (r:Run {wf: x.wf}) ON CREATE SET r.mode = 'durable', r.startedAt = $now
+             SET r.claimId = x.claimId, r.sweep = $parent""",
+          rows=[{"wf": f"{b.wf}:{m}", "claimId": m} for m in b.members], parent=b.wf, now=now)
+    return q("MATCH (r:Run {wf: $wf}) RETURN r {.*} AS r", wf=b.wf)[0]["r"]
+
+
+@app.post("/sweeps")
+async def upsert_sweep(b: SweepIn):
+    run = await db(_upsert_sweep, b)
+    publish("sweep", run)
+    return run
+
+
+def _sweep(wf: str) -> dict:
+    rows = q("MATCH (r:Run {wf: $wf}) WHERE r.kind = 'sweep' RETURN r {.*} AS r", wf=wf)
+    if not rows:
+        raise NotFound(f"sweep {wf} not found")
+    parent = rows[0]["r"]
+    kids = {r["r"]["claimId"]: r["r"] for r in q("MATCH (r:Run {sweep: $wf}) RETURN r {.*} AS r", wf=wf)}
+    wfs = [wf, *(k["wf"] for k in kids.values())]
+    attempts: dict[str, list] = {}
+    for r in q("MATCH (a:StepAttempt) WHERE a.wf IN $wfs RETURN a {.*} AS a ORDER BY a.startedAt, a.attempt", wfs=wfs):
+        attempts.setdefault(r["a"]["wf"], []).append(r["a"])
+    outcome = {r["wf"]: r["outcome"] for r in q(  # ascending, so the latest decision per wf wins
+        "MATCH (d:Decision) WHERE d.wf IN $wfs RETURN d.wf AS wf, d.outcome AS outcome ORDER BY d.createdAt", wfs=wfs)}
+
+    def summary(r: dict) -> dict:
+        att = attempts.get(r["wf"], [])
+        return {"wf": r["wf"], "claimId": r.get("claimId"),
+                "status": "done" if r.get("recommendation") else "running" if att else "pending",
+                "currentStep": att[-1]["step"] if att else None, "recommendation": r.get("recommendation"),
+                "confidence": r.get("confidence"), "rationale": r.get("rationale"), "attempts": len(att),
+                "ledgerHits": sum(bool(a.get("ledgerHit")) for a in att), "outcome": outcome.get(r["wf"])}
+
+    referral = q("MATCH (x:Referral {ringKey: $k}) RETURN x {.*} AS x", k=parent["ringKey"]) if parent.get("ringKey") else []
+    chaos = [r["x"] for r in q("MATCH (x:Chaos) WHERE x.wf IN $wfs RETURN x {.*} AS x ORDER BY x.ts", wfs=wfs)]
+    p_att = attempts.get(wf, [])
+    return {"parent": {**parent, "currentStep": p_att[-1]["step"] if p_att else None, "attempts": len(p_att)},
+            "children": [summary(kids[m]) for m in (parent.get("members") or sorted(kids)) if m in kids],
+            "referral": referral[0]["x"] if referral else None, "chaos": chaos}
+
+
+@app.get("/sweeps/{wf}")
+async def get_sweep(wf: str):
+    return await db(_sweep, wf)
+
+
+@app.get("/sweeps")
+async def list_sweeps():
+    return await db(lambda: [r["r"] for r in q(
+        "MATCH (r:Run) WHERE r.kind = 'sweep' RETURN r {.*} AS r ORDER BY r.startedAt DESC")])
+
+
+class RecommendationIn(BaseModel):
+    recommendation: str | None = None
+    confidence: float | None = None
+    rationale: str = ""
+
+
+def _recommend(wf: str, b: RecommendationIn) -> dict:
+    rows = q("""MATCH (r:Run {wf: $wf}) SET r.recommendation = $rec, r.confidence = $conf, r.rationale = $rat,
+                                            r.recommendedAt = coalesce(r.recommendedAt, $now)
+                RETURN r {.*} AS r""", wf=wf, rec=b.recommendation, conf=b.confidence, rat=b.rationale, now=now_ms())
+    if not rows:
+        raise NotFound(f"run {wf} not found")
+    return rows[0]["r"]
+
+
+@app.post("/runs/{wf}/recommendation")
+async def recommend(wf: str, b: RecommendationIn):
+    run = await db(_recommend, wf, b)
+    publish("recommendation", run)
+    return run
+
+
+class ReferralIn(BaseModel):
+    ringKey: str
+    wf: str
+    claimId: str
+    members: list[str]
+    referredClaims: list[str] = []
+    score: float | None = None
+    totalAmount: float | None = None
+    summary: str = ""
+
+
+def _referral(b: ReferralIn) -> dict:
+    need_claim(b.claimId)
+    # Same pattern as payouts: MERGE on the ring key; a repeated referral only bumps duplicateAttempts.
+    x = q("""MERGE (x:Referral {ringKey: $ringKey})
+             ON CREATE SET x.wf = $wf, x.claimId = $claimId, x.members = $members, x.referredClaims = $referredClaims,
+                           x.score = $score, x.totalAmount = $totalAmount, x.summary = $summary, x.status = 'open',
+                           x.createdAt = $now, x.duplicateAttempts = 0, x.created = true
+             ON MATCH SET x.duplicateAttempts = x.duplicateAttempts + 1, x.created = false,
+                          x.lastDuplicateAt = $now, x.lastDuplicateWf = $wf
+             RETURN x {.*} AS x""", now=now_ms(), **b.model_dump())[0]["x"]
+    if x["created"]:
+        q("""MATCH (x:Referral {ringKey: $k}), (c:Claim) WHERE c.id IN $members
+             MERGE (x)-[:REFERS]->(c)""", k=b.ringKey, members=b.members)
+    return x
+
+
+@app.post("/referrals")
+async def add_referral(b: ReferralIn):
+    x = await db(_referral, b)
+    publish("referral", x)
+    return {"created": x["created"], "duplicateAttempts": x["duplicateAttempts"], "referral": x}
+
+
+class ReferralStatusIn(BaseModel):
+    ringKey: str
+    status: str  # confirmed | dismissed | escalated
+    approver: str | None = None
+
+
+def _referral_status(b: ReferralStatusIn) -> dict:
+    rows = q("""MATCH (x:Referral {ringKey: $k})
+                SET x.status = $s, x.decidedBy = $a, x.decidedAt = coalesce(x.decidedAt, $now)
+                RETURN x {.*} AS x""", k=b.ringKey, s=b.status, a=b.approver, now=now_ms())
+    if not rows:
+        raise NotFound(f"referral {b.ringKey} not found")
+    return rows[0]["x"]
+
+
+@app.post("/referrals/status")
+async def referral_status(b: ReferralStatusIn):
+    x = await db(_referral_status, b)
+    publish("referral", x)
+    return x
+
+
+@app.get("/referrals")
+async def list_referrals():
+    return await db(lambda: [r["x"] for r in q("MATCH (x:Referral) RETURN x {.*} AS x ORDER BY x.createdAt DESC")])
+
+
 # ---------------------------------------------------------------- Nasiko witness
 # Nasiko's own per-turn record of a run (tokens, cost, LLM calls), independent of our attempt records.
 # It is the only place the tokens of a turn whose caller was killed are recorded.
@@ -894,6 +1052,28 @@ def _nasiko_turns(wf: str) -> dict:
     return {**out, "turns": turns, "byStep": by_step,
             "totals": {"turns": len(turns), "tokens": sum(x["tokens"] for x in turns),
                        "costUsd": round(sum(x["costUsd"] for x in turns), 6)}}
+
+
+def _nasiko_agents() -> dict:
+    import sys
+    if _AGENTS_DIR not in sys.path:
+        sys.path.insert(0, _AGENTS_DIR)
+    import client
+    try:
+        r = client.nasiko_request("GET", "/api/agents", timeout=10)
+        r.raise_for_status()
+        rows = r.json()
+    except Exception as e:  # Nasiko down: preflight shows it as unavailable
+        return {"available": False, "error": str(e)[:200], "agents": []}
+    rows = rows.get("data", rows) if isinstance(rows, dict) else rows
+    return {"available": True, "agents": [
+        {"role": a["name"].removeprefix("ironclad-"), "id": a.get("id"), "status": a.get("status") or a.get("state")}
+        for a in rows if isinstance(a, dict) and str(a.get("name", "")).startswith("ironclad-")]}
+
+
+@app.get("/health/nasiko")
+async def nasiko_health():
+    return await asyncio.to_thread(_nasiko_agents)
 
 
 @app.get("/runs/{wf}/nasiko")

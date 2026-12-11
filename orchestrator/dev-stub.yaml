@@ -1,0 +1,16 @@
+version: 1
+common:
+  appLogDestination: console
+# Offline test: the real workflows with in-process stub agents (no LLM cost) against a SCRATCH graph
+# service on :7401 (start one with IRONCLAD_RELATE_PATH=<scratch dir>). Same app id, so stop the live worker first.
+apps:
+  - appID: ironclad-orchestrator
+    appDirPath: ./
+    command: ["python", "main.py"]
+    appPort: 8002
+    env:
+      APP_PORT: "8002"
+      IRONCLAD_AGENTS_MODE: "stub"
+      IRONCLAD_GRAPH_URL: "http://127.0.0.1:7401"
+      IRONCLAD_APPROVAL_TIMEOUT_S: "600"
+      IRONCLAD_LEDGER_WAIT_S: "20"
