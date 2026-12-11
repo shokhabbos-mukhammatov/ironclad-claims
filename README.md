@@ -133,6 +133,20 @@ Prerequisites: Python 3.13 with `uv`, Node 20+, Docker Desktop, a Diagrid accoun
 
 ---
 
+## What's next
+
+Each item comes from something measured or found while building today; the design decisions behind the current choices are in [`docs/adr/`](docs/adr/).
+
+| Next step | Why |
+|---|---|
+| Per-call durability inside the crew (Diagrid's durable agent runner), on top of the step ledger | Today a Run Step is durable and the agent's finished result is reused; recording each LLM and tool call would also save the partial work of an agent that dies with the worker ([ADR-0001](docs/adr/0001-step-level-durability-with-agent-ledger.md)) |
+| A stable identity for a growing fraud network | A Ring is identified by its exact members, so a ring that gains a claim gets a second Referral ([ADR-0003](docs/adr/0003-ring-identity-is-its-member-set.md)) |
+| One agent-step ledger module behind a small interface | The reuse-or-run protocol is spread across the orchestrator, the graph service and the agents; one module would make a ledger hit testable in-process, without a live LLM |
+| Split the graph service into ring + identity resolution, idempotent effects, and run read models | Ring scoring, payout idempotency and ledger first-wins become testable against a temporary embedded store instead of the live one |
+| Real claims and payment integrations | The data here is fictional and the payment API is simulated; the effectively-once settlement is designed to sit in front of a real payment rail |
+
+---
+
 ## Credits
 
 All claims, people, phones, addresses and bank accounts are fictional; the payment API is simulated (a payout is a record in the graph).
