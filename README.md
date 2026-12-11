@@ -113,13 +113,8 @@ Prerequisites: Python 3.13 with `uv`, Node 20+, Docker Desktop, a Diagrid accoun
 
 ---
 
-## Honest limits
-
-- If the agent dies together with the worker, its investigation runs again and those tokens are spent twice; the payout still happens once.
-- The graph service is the single Relate writer and is not killed in the demo; in production that role would be a replicated database.
-- Measurements are single runs per scenario, not a benchmark.
-- All claims, people, phones, addresses and bank accounts are **fictional**. The payment API is **simulated**: a payout is a record in the graph.
-
 ## Credits
+
+All claims, people, phones, addresses and bank accounts are fictional; the payment API is simulated (a payout is a record in the graph).
 
 All code in this repository was written during the hackathon. Patterns from Diagrid's [catalyst-quickstarts](https://github.com/diagridio/catalyst-quickstarts) and Nasiko's CrewAI A2A agent template ([Nasiko-Labs/nasiko](https://github.com/Nasiko-Labs/nasiko), Apache-2.0). Built with Dapr workflows (Diagrid), CrewAI, Relate by Neo4j (`relate-db`), Nasiko, FastAPI, Next.js, Tailwind CSS, shadcn/ui, cmdk and Magic UI (MIT), with Anthropic Claude as the model.
