@@ -111,3 +111,64 @@ export function MockBanner({ reason, liveHref }: { reason: string; liveHref?: st
     </div>
   );
 }
+
+/** Minimal accessible tabs (WAI-ARIA tablist): arrow keys move between tabs, only the active panel renders. */
+export function Tabs<K extends string>({
+  tabs,
+  value,
+  onChange,
+  label,
+  children,
+}: {
+  tabs: { key: K; label: React.ReactNode; hint?: React.ReactNode }[];
+  value: K;
+  onChange: (k: K) => void;
+  label: string;
+  children: React.ReactNode;
+}) {
+  const move = (dir: number) => {
+    const i = tabs.findIndex((t) => t.key === value);
+    const next = tabs[(i + dir + tabs.length) % tabs.length].key;
+    onChange(next);
+    document.getElementById(`tab-${next}`)?.focus();
+  };
+  return (
+    <section>
+      <div
+        role="tablist"
+        aria-label={label}
+        className="flex flex-wrap items-end gap-1 border-b border-white/[0.08]"
+        onKeyDown={(e) => {
+          if (e.key === "ArrowRight") move(1);
+          if (e.key === "ArrowLeft") move(-1);
+        }}
+      >
+        {tabs.map((t) => {
+          const on = t.key === value;
+          return (
+            <button
+              key={t.key}
+              id={`tab-${t.key}`}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              aria-controls={`panel-${t.key}`}
+              tabIndex={on ? 0 : -1}
+              onClick={() => onChange(t.key)}
+              className={cn(
+                "-mb-px flex items-baseline gap-2 border-b-2 px-3.5 py-2.5 text-[0.92rem] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                on ? "border-ember text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {t.label}
+              {t.hint != null && <span className="num text-[0.78rem] font-normal text-muted-foreground">{t.hint}</span>}
+            </button>
+          );
+        })}
+      </div>
+      <div role="tabpanel" id={`panel-${value}`} aria-labelledby={`tab-${value}`} className="pt-4">
+        {children}
+      </div>
+    </section>
+  );
+}

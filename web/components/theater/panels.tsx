@@ -160,7 +160,7 @@ export function Receipts({
 }
 
 // ---------- Headline: tokens saved (durable) / wasted (naive) ----------
-export function SavingsHero({ d, base, baseRecorded, mode }: { d: Derived; base: Derived | null; baseRecorded: boolean; mode: Mode }) {
+export function SavingsHero({ d, base, baseRecorded, mode, payout }: { d: Derived; base: Derived | null; baseRecorded: boolean; mode: Mode; payout: Payout | null }) {
   const t = d.totals;
   const durable = mode === "durable";
   const tokens = durable ? t.savedTokens : t.wastedTokens;
@@ -191,11 +191,11 @@ export function SavingsHero({ d, base, baseRecorded, mode }: { d: Derived; base:
       <p className="mt-2 text-[0.9rem] leading-snug text-neutral-300">
         {durable
           ? t.savedSteps.length
-            ? `The ${t.savedSteps.join(", ")} agent turn finished while the worker was dead; the re-executed step reused it from the Relate ledger instead of paying again.`
-            : "Nothing reused yet: no step has been re-executed through the ledger."
+            ? `The ${t.savedSteps.join(", ")} turn finished while the worker was dead, so the restarted step reused it from the ledger.`
+            : "Nothing reused yet."
           : t.wastedTokens
-            ? "The interrupted step's first agent turn finished anyway; without the ledger its result was thrown away and paid for again."
-            : "No step has run its agent twice yet."}
+            ? "Without the ledger, the interrupted agent turn was paid for twice."
+            : "No agent turn has run twice yet."}
       </p>
       {base && (
         <div className="mt-3 grid grid-cols-2 gap-2">
@@ -210,6 +210,7 @@ export function SavingsHero({ d, base, baseRecorded, mode }: { d: Derived; base:
           />
         </div>
       )}
+      <PayoutLine payout={payout} durable={durable} />
       <div className="mt-2 text-[0.75rem] text-muted-foreground">
         {t.source === "nasiko" ? "Measured by Nasiko" : "From Relate attempts (Nasiko unavailable)"}
         {base && ` · compared with ${baseRecorded ? "a recorded" : "the real"} ${otherLabel} run`}
@@ -247,19 +248,44 @@ function Compare({
   );
 }
 
+function PayoutLine({ payout, durable }: { payout: Payout | null; durable: boolean }) {
+  return (
+    <div
+      className={cn(
+        "mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[0.85rem]",
+        !payout ? "border-white/10 text-muted-foreground" : payout.duplicateAttempts && !durable ? "border-crash/40 bg-crash/10" : "border-ok/30 bg-ok/[0.07]",
+      )}
+    >
+      {payout ? (
+        <>
+          <span>
+            <span className="font-semibold">{money(payout.amount)}</span> paid <span className="font-semibold">once</span>
+            {payout.approvedBy && <span className="text-muted-foreground"> · {payout.approvedBy}</span>}
+          </span>
+          <span className={cn(payout.duplicateAttempts ? (durable ? "text-ok" : "text-red-300") : "text-muted-foreground")}>
+            {payout.duplicateAttempts
+              ? `${payout.duplicateAttempts} duplicate payout attempt${payout.duplicateAttempts > 1 ? "s" : ""} blocked by MERGE`
+              : "0 duplicate attempts"}
+          </span>
+        </>
+      ) : (
+        <span>No payout · a Payout is a MERGE, so it can only ever happen once</span>
+      )}
+    </div>
+  );
+}
+
 // ---------- Cost ledger ----------
 export function CostLedger({
   d,
   base,
   baseRecorded,
   mode,
-  payout,
 }: {
   d: Derived;
   base: Derived | null;
   baseRecorded: boolean;
   mode: Mode;
-  payout: Payout | null;
 }) {
   const t = d.totals;
   const crashed = d.crashes.length > 0;
@@ -306,28 +332,6 @@ export function CostLedger({
         )}
       </div>
 
-      <div
-        className={cn(
-          "mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[0.85rem]",
-          !payout ? "border-white/10 text-muted-foreground" : payout.duplicateAttempts && !durable ? "border-crash/40 bg-crash/10" : "border-ok/30 bg-ok/[0.07]",
-        )}
-      >
-        {payout ? (
-          <>
-            <span>
-              <span className="font-semibold">{money(payout.amount)}</span> paid <span className="font-semibold">once</span>
-              {payout.approvedBy && <span className="text-muted-foreground"> · {payout.approvedBy}</span>}
-            </span>
-            <span className={cn(payout.duplicateAttempts ? (durable ? "text-ok" : "text-red-300") : "text-muted-foreground")}>
-              {payout.duplicateAttempts
-                ? `${payout.duplicateAttempts} duplicate payout attempt${payout.duplicateAttempts > 1 ? "s" : ""} blocked by MERGE`
-                : "0 duplicate attempts"}
-            </span>
-          </>
-        ) : (
-          <span>No payout · a Payout is a MERGE, so it can only ever happen once</span>
-        )}
-      </div>
     </Panel>
   );
 }
@@ -468,8 +472,8 @@ export function ApprovalCard({
   );
 }
 
-// ---------- Chaos menu ----------
-export function ChaosPanel({
+// ---------- Chaos bar: one compact row of real failure injections ----------
+export function ChaosBar({
   d,
   workerAlive,
   onKill,
@@ -485,47 +489,39 @@ export function ChaosPanel({
   onKillAfterPayout?: () => Promise<void>;
 }) {
   const off = !workerAlive || d.finished;
+  const quiet = "h-8 gap-1.5 border-white/10 bg-transparent px-3 text-[0.84rem] text-neutral-300 hover:bg-white/5 hover:text-foreground";
   return (
-    <Panel title="Chaos" meta={<span className="text-[0.75rem] text-muted-foreground">real os._exit on the worker</span>}>
-      <div className="flex flex-col gap-2">
+    <div role="toolbar" aria-label="Interrupt the run" className="flex flex-wrap items-center gap-2">
+      <span className="mr-1 text-[0.75rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Interrupt it</span>
+      <Button
+        size="sm"
+        disabled={off}
+        onClick={onKill}
+        className="h-8 gap-1.5 bg-crash px-3 text-[0.84rem] font-semibold text-white hover:bg-crash/85"
+        aria-label="Kill the orchestrator worker now"
+      >
+        <Skull className="size-4" /> Kill worker
+      </Button>
+      <Button variant="outline" size="sm" disabled={off} onClick={() => onKillDuring("investigate")} className={quiet} aria-label="Kill the worker during the investigation step">
+        <Skull className="size-3.5 text-red-300" /> during investigation
+      </Button>
+      {onKillAfterPayout && (
         <Button
-          size="lg"
+          variant="outline"
+          size="sm"
           disabled={off}
-          onClick={onKill}
-          className="h-12 bg-crash text-[1rem] font-semibold text-white shadow-[0_0_30px_-8px_rgb(239_68_68/0.8)] hover:bg-crash/85"
-          aria-label="Kill the orchestrator worker now"
+          onClick={onKillAfterPayout}
+          className={quiet}
+          aria-label="Kill the worker right after the payout is written"
+          title="Dies after the payout is written but before Diagrid records settle as done: Diagrid re-runs settle and the payout MERGE absorbs the repeat"
         >
-          <Skull className="size-5" /> Kill worker now
+          <Skull className="size-3.5 text-red-300" /> right after payout
         </Button>
-        <div className="grid grid-cols-2 gap-2">
-          <Button
-            variant="outline"
-            size="lg"
-            disabled={off}
-            onClick={() => onKillDuring("investigate")}
-            className="h-10"
-            aria-label="Kill the worker during the investigation step"
-          >
-            <Skull className="size-4 text-red-300" /> Kill during investigation
-          </Button>
-          <Button variant="outline" size="lg" disabled={off} onClick={onRateLimit} className="h-10" aria-label="Inject two 429 rate limit errors">
-            <Zap className="size-4 text-run" /> Inject 429 ×2
-          </Button>
-        </div>
-        {onKillAfterPayout && (
-          <Button
-            variant="outline"
-            size="lg"
-            disabled={off}
-            onClick={onKillAfterPayout}
-            className="h-10"
-            aria-label="Kill the worker right after the payout is written"
-            title="Dies after the payout is written but before Diagrid records settle as done: Diagrid re-runs settle and the payout MERGE absorbs the repeat"
-          >
-            <Skull className="size-4 text-red-300" /> Kill right after the payout
-          </Button>
-        )}
-      </div>
-    </Panel>
+      )}
+      <Button variant="outline" size="sm" disabled={off} onClick={onRateLimit} className={quiet} aria-label="Inject two 429 rate limit errors">
+        <Zap className="size-3.5 text-run" /> 429 ×2
+      </Button>
+      {off && <span className="text-[0.78rem] text-muted-foreground">{d.finished ? "run finished" : "worker is down"}</span>}
+    </div>
   );
 }

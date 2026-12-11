@@ -3,16 +3,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUpRight, ChevronLeft, Network, RotateCcw, ScanSearch, ServerCrash } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronLeft, Network, RotateCcw, ServerCrash } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { NASIKO, ORCH, diagridUrl, getJson, post } from "@/lib/api";
 import { fmtDur } from "@/lib/derive";
 import { useRun } from "@/lib/use-run";
 import type { LedgerEntry, Mode } from "@/lib/types";
-import { Brand, Ekg, MockBanner, Pill, money } from "@/components/ui-bits";
+import { Brand, Ekg, MockBanner, Pill, Tabs, money } from "@/components/ui-bits";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Timeline } from "./timeline";
 import { CaseGraph } from "./case-graph";
-import { ApprovalCard, ChaosPanel, CostLedger, Receipts, SavingsHero } from "./panels";
+import { ApprovalCard, ChaosBar, CostLedger, Receipts, SavingsHero } from "./panels";
 import { VerifyPanel } from "./verify";
 
 function investigatorResult(ledger: LedgerEntry[], wf: string) {
@@ -38,6 +39,14 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
     getJson<{ approvalTimeoutS?: number }>(`${ORCH}/health`, { timeoutMs: 2000 })
       .then((h) => h?.approvalTimeoutS && setGateMs(h.approvalTimeoutS * 1000))
       .catch(() => {});
+  }, []);
+  type TabKey = "receipt" | "graph" | "cost" | "verify";
+  const [tab, setTab] = useState<TabKey>("receipt");
+  useEffect(() => {
+    const fromHash = () => window.location.hash === "#verify" && setTab("verify");
+    fromHash();
+    window.addEventListener("hashchange", fromHash);
+    return () => window.removeEventListener("hashchange", fromHash);
   }, []);
   const say = async (p: Promise<string>) => {
     const msg = await p;
@@ -105,12 +114,12 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
                 MOCK{fallback ? " · backend offline" : ""}
               </Pill>
             )}
-            <Pill tone={mode === "durable" ? "ok" : "dup"} className="tracking-wide" title={mode === "naive" ? "Diagrid replay without the Relate ledger: plain at-least-once" : "Diagrid replay + Relate idempotency ledger"}>
+            <Pill
+              tone={/fail|terminat/i.test(dgStatus) ? "crash" : mode === "durable" ? "ok" : "dup"}
+              title={`${mode === "naive" ? "Diagrid replay without the Relate ledger (plain at-least-once)" : "Diagrid replay + Relate idempotency ledger"} · workflow status from Diagrid Catalyst`}
+            >
               <span className="uppercase">{mode}</span>
-              <span className="font-normal opacity-80">{mode === "durable" ? "· with ledger" : "· no ledger (at-least-once)"}</span>
-            </Pill>
-            <Pill tone={/complet/i.test(dgStatus) ? "ok" : /fail|terminat/i.test(dgStatus) ? "crash" : "bright"} title="Workflow status from Diagrid Catalyst (via the orchestrator)">
-              Diagrid · {dgStatus}
+              <span className="font-normal opacity-80">· Diagrid {dgStatus.toLowerCase()}</span>
               {dg && !dg.reachable && <span className="text-muted-foreground">(last known)</span>}
             </Pill>
             <div
@@ -130,38 +139,37 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
                 </div>
               </div>
             </div>
-            <a
-              href={diagridUrl(wf)}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1.5 rounded-md border border-brand/40 bg-brand/15 px-3 py-1.5 text-[0.85rem] font-semibold text-brand-soft hover:bg-brand/25 focus-visible:ring-2 focus-visible:ring-ring outline-none"
-            >
-              Open run in Diagrid console <ArrowUpRight className="size-4" aria-hidden />
-            </a>
             {ringClaim && (
               <button
                 type="button"
                 onClick={sweep}
-                className="flex items-center gap-1.5 rounded-md border border-fraud/50 bg-fraud/15 px-3 py-1.5 text-[0.85rem] font-semibold text-fuchsia-100 outline-none hover:bg-fraud/25 focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex items-center gap-1.5 rounded-md border border-fraud/40 px-3 py-1.5 text-[0.85rem] font-medium text-fuchsia-100 outline-none hover:bg-fraud/15 focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label={`Sweep the ring: investigate every claim in ${claim?.id ?? claimId}'s ring in parallel`}
               >
                 <Network className="size-4" aria-hidden /> Sweep the ring
               </button>
             )}
-            <a
-              href="#verify"
-              className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1.5 text-[0.8rem] text-neutral-300 outline-none hover:bg-white/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <ScanSearch className="size-3.5" aria-hidden /> Verify
-            </a>
-            <a
-              href={snap.nasiko?.sessionUrl ?? NASIKO}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1.5 text-[0.8rem] text-neutral-300 hover:bg-white/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
-            >
-              Nasiko session <ArrowUpRight className="size-3.5" aria-hidden />
-            </a>
+            <DropdownMenu>
+              <DropdownMenuTrigger className="flex items-center gap-1 rounded-md border border-white/10 px-3 py-1.5 text-[0.85rem] text-neutral-300 outline-none hover:bg-white/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                Check it elsewhere <ChevronDown className="size-3.5" aria-hidden />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60">
+                <DropdownMenuItem render={<a href={diagridUrl(wf)} target="_blank" rel="noreferrer" />}>
+                  Diagrid console: this run <ArrowUpRight className="ml-auto size-3.5" aria-hidden />
+                </DropdownMenuItem>
+                <DropdownMenuItem render={<a href={snap.nasiko?.sessionUrl ?? NASIKO} target="_blank" rel="noreferrer" />}>
+                  Nasiko: this run&apos;s agent turns <ArrowUpRight className="ml-auto size-3.5" aria-hidden />
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    setTab("verify");
+                    document.getElementById("details")?.scrollIntoView({ behavior: "smooth" });
+                  }}
+                >
+                  How to verify each number
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
       </header>
@@ -219,12 +227,25 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
         )}
       </AnimatePresence>
 
-      <div className="grid grid-cols-12 gap-4 px-5 pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4">
+        <ChaosBar
+          d={d}
+          workerAlive={w.alive}
+          onKill={() => say(actions.kill())}
+          onKillDuring={(s) => say(actions.killDuring(s))}
+          onRateLimit={() => say(actions.rateLimit(2))}
+          onKillAfterPayout={() => say(actions.killAfterPayout())}
+        />
+        {!snap.graphServiceUp && phase === "live" && (
+          <span className="rounded-md border border-crash/40 bg-crash/10 px-3 py-1.5 text-[0.82rem] text-red-200">Graph service unreachable on :7400, showing the last data received</span>
+        )}
+      </div>
+
+      <div className="grid grid-cols-12 gap-4 px-5 pt-3">
         <div className="col-span-12 xl:col-span-8">
           <Timeline d={d} now={now} live={!d.finished} />
         </div>
         <aside className="col-span-12 flex flex-col gap-4 xl:col-span-4">
-          <SavingsHero d={d} base={baselineDerived} baseRecorded={!!snap.baseline?.recorded} mode={mode} />
           <ApprovalCard
             d={d}
             now={now}
@@ -235,30 +256,27 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
             onDecide={(ok) => say(actions.decide(ok))}
             timeoutMs={gateMs}
           />
-          <CostLedger d={d} base={baselineDerived} baseRecorded={!!snap.baseline?.recorded} mode={mode} payout={snap.payout} />
-          <ChaosPanel
-            d={d}
-            workerAlive={w.alive}
-            onKill={() => say(actions.kill())}
-            onKillDuring={(s) => say(actions.killDuring(s))}
-            onRateLimit={() => say(actions.rateLimit(2))}
-            onKillAfterPayout={() => say(actions.killAfterPayout())}
-          />
-          {!snap.graphServiceUp && phase === "live" && (
-            <div className="rounded-xl border border-crash/40 bg-crash/10 px-4 py-3 text-[0.85rem] text-red-200">
-              Graph service unreachable on :7400 — showing the last data received.
-            </div>
-          )}
+          <SavingsHero d={d} base={baselineDerived} baseRecorded={!!snap.baseline?.recorded} mode={mode} payout={snap.payout} />
         </aside>
-        <div className="col-span-12 2xl:col-span-7">
-          <CaseGraph graph={snap.graph} ring={snap.ring} claimId={claimId} survived={graphAtCrash} crashed={d.crashes.length > 0} />
-        </div>
-        <div className="col-span-12 2xl:col-span-5">
-          <Receipts d={d} diagrid={dg} diagridHref={diagridUrl(wf)} nasiko={snap.nasiko} />
-        </div>
-        <div className="col-span-12">
-          <VerifyPanel wf={wf} mode={mode} claimId={claim?.id ?? claimId} d={d} diagrid={dg} nasiko={snap.nasiko} mock={phase === "mock"} />
-        </div>
+      </div>
+
+      <div id="details" className="scroll-mt-24 px-5 pt-8">
+        <Tabs<TabKey>
+          label="Run details"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { key: "receipt", label: "Three-witness receipt", hint: "Diagrid · Nasiko · Relate" },
+            { key: "graph", label: "Case graph", hint: snap.ring?.members.length ? `${snap.ring.members.length}-claim ring` : undefined },
+            { key: "cost", label: "Cost breakdown" },
+            { key: "verify", label: "Verify it yourself" },
+          ]}
+        >
+          {tab === "receipt" && <Receipts d={d} diagrid={dg} diagridHref={diagridUrl(wf)} nasiko={snap.nasiko} />}
+          {tab === "graph" && <CaseGraph graph={snap.graph} ring={snap.ring} claimId={claimId} survived={graphAtCrash} crashed={d.crashes.length > 0} />}
+          {tab === "cost" && <CostLedger d={d} base={baselineDerived} baseRecorded={!!snap.baseline?.recorded} mode={mode} />}
+          {tab === "verify" && <VerifyPanel wf={wf} mode={mode} claimId={claim?.id ?? claimId} d={d} diagrid={dg} nasiko={snap.nasiko} mock={phase === "mock"} />}
+        </Tabs>
       </div>
 
       <AnimatePresence>

@@ -160,6 +160,9 @@ export async function openStage({ prefix = stamp, W = 1920, H = 1080, headed = f
     shots.push(file);
   }
   async function showSection(text) {
+    // The run page keeps its reference panels behind tabs: open the matching tab first.
+    const tab = page.getByRole("tab", { name: new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") });
+    if (await tab.count().catch(() => 0)) await tab.first().click().catch(() => {});
     await page.getByText(text, { exact: false }).first().scrollIntoViewIfNeeded().catch(() => {});
     await sleep(400);
   }
@@ -167,7 +170,13 @@ export async function openStage({ prefix = stamp, W = 1920, H = 1080, headed = f
   /** Start an investigation from the claim queue like a presenter; returns the workflow instance id. */
   async function startRun(claim, mode = "durable") {
     if (page.url().replace(/\/$/, "") !== UI.replace(/\/$/, "")) await page.goto(UI, { waitUntil: "networkidle" });
-    await page.getByRole("button", { name: `Investigate claim ${claim} ${mode === "naive" ? "in naive mode" : "with the durable workflow"}` }).click();
+    if (mode === "naive") {
+      // Naive mode lives in the row's "..." menu on the desk.
+      await page.getByRole("button", { name: `More actions for claim ${claim}` }).click();
+      await page.getByRole("menuitem", { name: `Investigate claim ${claim} in naive mode` }).click();
+    } else {
+      await page.getByRole("button", { name: `Investigate claim ${claim} with the durable workflow` }).click();
+    }
     await page.waitForURL(/\/runs\/claim-/, { timeout: 30000 });
     if (page.url().includes("mock=1")) throw new Error("UI fell back to mock mode: backends not reachable from the browser");
     const wf = decodeURIComponent(new URL(page.url()).pathname.split("/").pop());

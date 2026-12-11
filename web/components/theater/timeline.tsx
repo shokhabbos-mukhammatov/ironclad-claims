@@ -150,7 +150,10 @@ export function Timeline({ d, now, live }: { d: Derived; now: number; live: bool
         <div ref={trackRef} className="relative min-w-0 flex-1">
           {/* axis */}
           <div className="relative h-9 border-b border-white/[0.08]">
-            {ticks(d.t0, d.t1).map((s) => (
+            {ticks(d.t0, d.t1)
+              // a tick label under a CRASH / RESUMED chip is unreadable: drop ticks within ~110 px of a marker
+              .filter((s) => !d.crashes.some((c) => [c.at, c.restartAt].some((m) => m != null && Math.abs(((pct(d.t0 + s * 1000) - pct(m)) / 100) * w) < 110)))
+              .map((s) => (
               <div key={s} className="absolute bottom-0 flex -translate-x-1/2 flex-col items-center" style={{ left: `${pct(d.t0 + s * 1000)}%` }}>
                 <span className="num font-mono text-[0.72rem] text-muted-foreground">{fmtDur(s * 1000)}</span>
                 <span className="mt-1 h-1.5 w-px bg-white/20" />
@@ -192,7 +195,14 @@ export function Timeline({ d, now, live }: { d: Derived; now: number; live: bool
                 const room = (fromPct: number, toPct: number) => ((toPct - fromPct) / 100) * w;
                 const fits = (t: string) => {
                   const labelPx = t.length * 7.6 + (s.attempt > 1 ? 36 : 20);
-                  const blockedLeft = left < (labelPx / w) * 100 || l.segments.some((o) => o !== s && o.end <= s.start + 1 && room(pct(o.end), left) < labelPx);
+                  // The gap to the left may already hold the previous bar's outside label (a narrow bar puts its label right).
+                  const outsideLabelPx = (o: Segment) => {
+                    const lp = label(o).length * 7.6 + 20;
+                    return ((pct(o.end) - pct(o.start)) / 100) * w > lp ? 0 : lp;
+                  };
+                  const blockedLeft =
+                    left < (labelPx / w) * 100 ||
+                    l.segments.some((o) => o !== s && o.end <= s.start + 1 && room(pct(o.end), left) < labelPx + outsideLabelPx(o));
                   const blockedRight =
                     left + width + (labelPx / w) * 100 > 100 ||
                     l.segments.some((o) => o !== s && o.start >= s.end - 1 && room(left + width, pct(o.start)) < labelPx);
