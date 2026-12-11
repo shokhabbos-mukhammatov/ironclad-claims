@@ -124,14 +124,64 @@ export function releaseLease(owner) {
 }
 
 // ---------------------------------------------------------------- captioned, recorded browser stage
+// A visible mouse for recordings: headless video has no pointer, so draw one that follows real mouse events
+// and ripples on every press. Its position survives navigation via sessionStorage.
+const CURSOR_JS = `(() => {
+  const KEY = "__cursor_xy";
+  let el, x = 0, y = 0;
+  const ensure = () => {
+    if (el || !document.body) return el;
+    el = document.createElement("div");
+    el.id = "__cursor";
+    el.innerHTML = '<svg width="34" height="34" viewBox="0 0 24 24"><path d="M4 2 L4 19 L8.6 14.9 L11.6 21.4 L14.6 20 L11.7 13.7 L18 13.4 Z" fill="#ffffff" stroke="#0b0d12" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+    Object.assign(el.style, { position: "fixed", left: "0", top: "0", zIndex: "100000", pointerEvents: "none",
+      filter: "drop-shadow(0 2px 4px rgba(0,0,0,.6))", transition: "transform 40ms linear", willChange: "transform" });
+    document.body.appendChild(el);
+    try { const v = JSON.parse(sessionStorage.getItem(KEY) || "null"); if (v) { x = v[0]; y = v[1]; } } catch {}
+    place();
+    return el;
+  };
+  const place = () => { if (el) el.style.transform = "translate(" + (x - 4) + "px," + (y - 2) + "px)"; };
+  addEventListener("mousemove", (e) => { x = e.clientX; y = e.clientY; ensure(); place();
+    try { sessionStorage.setItem(KEY, JSON.stringify([x, y])); } catch {} }, true);
+  addEventListener("mousedown", (e) => {
+    ensure();
+    const r = document.createElement("div");
+    Object.assign(r.style, { position: "fixed", left: (e.clientX - 22) + "px", top: (e.clientY - 22) + "px", width: "44px", height: "44px",
+      borderRadius: "50%", border: "3px solid #e78728", background: "rgba(231,135,40,.28)", zIndex: "99999", pointerEvents: "none",
+      transform: "scale(.4)", opacity: "1", transition: "transform 480ms ease-out, opacity 480ms ease-out" });
+    document.body.appendChild(r);
+    requestAnimationFrame(() => { r.style.transform = "scale(1.6)"; r.style.opacity = "0"; });
+    setTimeout(() => r.remove(), 600);
+  }, true);
+  addEventListener("DOMContentLoaded", ensure);
+})();`;
+
 export async function openStage({ prefix = stamp, W = 1920, H = 1080, headed = false, video = true } = {}) {
   const browser = await chromium.launch({ channel: "msedge", headless: !headed });
   const context = await browser.newContext({
     viewport: { width: W, height: H },
     recordVideo: video ? { dir: OUT, size: { width: W, height: H } } : undefined,
   });
+  await context.addInitScript(CURSOR_JS);
   const page = await context.newPage();
+  await page.mouse.move(W / 2, H / 2);
   let current = "";
+  /** Click like a presenter: wait until enabled, glide the visible cursor to the target, pause, then click. */
+  async function glide(locator, { pause = 450 } = {}) {
+    await locator.waitFor({ state: "visible", timeout: 60000 });
+    const until = Date.now() + 60000;
+    while (!(await locator.isEnabled().catch(() => false))) {
+      if (Date.now() > until) throw new Error("glide: target never became enabled");
+      await sleep(250);
+    }
+    await locator.scrollIntoViewIfNeeded().catch(() => {});
+    const box = await locator.boundingBox();
+    if (box) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 28 });
+    await sleep(pause);
+    await locator.click();
+    await sleep(250);
+  }
   async function caption(text, holdMs = 0) {
     current = text;
     log("CAPTION:", text);
@@ -162,7 +212,7 @@ export async function openStage({ prefix = stamp, W = 1920, H = 1080, headed = f
   async function showSection(text) {
     // The run page keeps its reference panels behind tabs: open the matching tab first.
     const tab = page.getByRole("tab", { name: new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") });
-    if (await tab.count().catch(() => 0)) await tab.first().click().catch(() => {});
+    if (await tab.count().catch(() => 0)) await glide(tab.first()).catch(() => {});
     await page.getByText(text, { exact: false }).first().scrollIntoViewIfNeeded().catch(() => {});
     await sleep(400);
   }
@@ -172,10 +222,10 @@ export async function openStage({ prefix = stamp, W = 1920, H = 1080, headed = f
     if (page.url().replace(/\/$/, "") !== UI.replace(/\/$/, "")) await page.goto(UI, { waitUntil: "networkidle" });
     if (mode === "naive") {
       // Naive mode lives in the row's "..." menu on the desk.
-      await page.getByRole("button", { name: `More actions for claim ${claim}` }).click();
-      await page.getByRole("menuitem", { name: `Investigate claim ${claim} in naive mode` }).click();
+      await glide(page.getByRole("button", { name: `More actions for claim ${claim}` }));
+      await glide(page.getByRole("menuitem", { name: `Investigate claim ${claim} in naive mode` }));
     } else {
-      await page.getByRole("button", { name: `Investigate claim ${claim} with the durable workflow` }).click();
+      await glide(page.getByRole("button", { name: `Investigate claim ${claim} with the durable workflow` }));
     }
     await page.waitForURL(/\/runs\/claim-/, { timeout: 30000 });
     if (page.url().includes("mock=1")) throw new Error("UI fell back to mock mode: backends not reachable from the browser");
@@ -189,7 +239,7 @@ export async function openStage({ prefix = stamp, W = 1920, H = 1080, headed = f
     await btn.waitFor({ state: "visible", timeout: 120000 });
     await until("decision button enabled", async () => btn.isEnabled(), 120000, 500);
     await btn.scrollIntoViewIfNeeded();
-    await btn.click();
+    await glide(btn);
   }
   /** Close the browser; the video is renamed to `<name>.webm`. Returns the file name or null. */
   async function close(name) {
@@ -202,5 +252,5 @@ export async function openStage({ prefix = stamp, W = 1920, H = 1080, headed = f
     log("video:", path.join(OUT, file));
     return file;
   }
-  return { browser, context, page, caption, shot, shots, showSection, scrollTop, startRun, decide, close };
+  return { browser, context, page, caption, shot, shots, showSection, scrollTop, startRun, decide, close, glide };
 }

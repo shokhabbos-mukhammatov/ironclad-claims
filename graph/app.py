@@ -28,7 +28,7 @@ from sse_starlette import EventSourceResponse
 
 # Default store lives next to the repo (../../ironclad-data/relate), outside synced folders such as OneDrive.
 STORE = os.environ.get(
-    "IRONCLAD_RELATE_PATH", str((Path(__file__).resolve().parent.parent.parent / "ironclad-data" / "relate"))
+    "IRONCLAD_RELATE_PATH", str(Path(__file__).resolve().parent.parent.parent / "ironclad-data" / "relate")
 )
 SEED_FILE = Path(__file__).parent / "seed" / "claims.json"
 DEAD_AFTER_MS = 3000
@@ -328,18 +328,33 @@ def node_id(labels: list[str], props: dict) -> str:
 
 def _graph(claim_id: str, hops: int) -> dict:
     need_claim(claim_id)
-    # hops is a validated int: Relate does not accept a parameter as a path-length bound.
-    nodes = q(
-        f"""MATCH p = (c:Claim {{id: $id}})-[*0..{hops}]-(x) UNWIND nodes(p) AS n WITH DISTINCT n
-                  RETURN elementId(n) AS eid, labels(n) AS labels, properties(n) AS props""",
-        id=claim_id,
+    # Breadth-first, one hop per query: the same nodes (distance <= hops) and edges (touching distance < hops)
+    # as a variable-length path match, without enumerating paths, which explodes once SAME_AS links make the
+    # neighbourhood dense (a 4-hop path match hit Relate's 256 MB expression limit).
+    start = q(
+        "MATCH (c:Claim {id: $id}) RETURN elementId(c) AS eid, labels(c) AS labels, properties(c) AS props", id=claim_id
     )
-    rels = q(
-        f"""MATCH p = (c:Claim {{id: $id}})-[*1..{hops}]-(x) UNWIND relationships(p) AS r WITH DISTINCT r
-                 RETURN type(r) AS type, elementId(startNode(r)) AS s, elementId(endNode(r)) AS e,
-                        properties(r) AS props""",
-        id=claim_id,
-    )
+    seen = {n["eid"]: n for n in start}
+    frontier = list(seen)
+    rel_rows: dict[str, dict] = {}
+    for _ in range(hops):
+        if not frontier:
+            break
+        step = q(
+            """MATCH (n)-[r]-(m) WHERE elementId(n) IN $f
+               RETURN elementId(r) AS rid, type(r) AS type, elementId(startNode(r)) AS s, elementId(endNode(r)) AS e,
+                      properties(r) AS props, elementId(m) AS eid, labels(m) AS labels, properties(m) AS mprops""",
+            f=frontier,
+        )
+        nxt = []
+        for r in step:
+            rel_rows.setdefault(r["rid"], r)
+            if r["eid"] not in seen:
+                seen[r["eid"]] = {"eid": r["eid"], "labels": r["labels"], "props": r["mprops"]}
+                nxt.append(r["eid"])
+        frontier = nxt
+    nodes = list(seen.values())
+    rels = list(rel_rows.values())
     ids = {n["eid"]: node_id(n["labels"], n["props"]) for n in nodes}
     out_nodes = []
     for n in nodes:

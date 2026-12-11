@@ -33,7 +33,7 @@ try {
   wf = await stage.startRun(CLAIM, MODE);
 
   // 3. Arm the crash for the investigation step
-  await page.getByRole("button", { name: "Kill the worker during the investigation step" }).click();
+  await stage.glide(page.getByRole("button", { name: "Kill the worker during the investigation step" }));
   await caption(`Run ${wf}${MODE === "naive" ? " (naive: no ledger)" : ""}. A real crash is armed: the worker will be killed in the middle of the investigation.`, 4000);
 
   // 4. Identity resolution reveals the ring
