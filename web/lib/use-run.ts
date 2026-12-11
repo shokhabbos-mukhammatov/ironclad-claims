@@ -51,6 +51,8 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
   const [now, setNow] = useState(() => Date.now());
   const simRef = useRef<Sim | null>(null);
   const snapRef = useRef(snap);
+  // One slow reply is not an outage: only two failed timeline fetches in a row mark the graph service unreachable.
+  const timelineFailuresRef = useRef(0);
   useEffect(() => {
     snapRef.current = snap;
   }, [snap]);
@@ -132,12 +134,15 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
     const refreshTimeline = async () => {
       try {
         const t = await fetchTimeline(wf);
+        timelineFailuresRef.current = 0;
         // Chaos rows are persisted by the graph service; keep SSE-only ones until they show up there.
         const chaos = [...t.chaos, ...snapRef.current.chaos.filter((c) => !t.chaos.some((x) => Math.abs(x.at - c.at) < 3000))];
         if (!stop) setSnap((s) => ({ ...s, ...t, chaos, run: t.run ?? s.run, graphServiceUp: true }));
       } catch (e) {
-        // 404 = run not registered yet (still starting); anything else = graph service unreachable.
-        if (!stop) setSnap((s) => ({ ...s, graphServiceUp: /^404/.test((e as Error).message) }));
+        // 404 = run not registered yet (still starting); anything else, twice in a row = graph service unreachable.
+        const notYet = /^404/.test((e as Error).message);
+        timelineFailuresRef.current = notYet ? 0 : timelineFailuresRef.current + 1;
+        if (!stop && (notYet || timelineFailuresRef.current >= 2)) setSnap((s) => ({ ...s, graphServiceUp: notYet }));
       }
     };
     const refreshWorker = async () => {
@@ -354,6 +359,8 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
   const lastCrashAt = derived.crashes[crashCount - 1]?.at ?? null;
   useEffect(() => {
     if (lastCrashAt == null || !snap.graph) return;
+    // Intentional: latch the graph's size once, at the moment a crash is first seen.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setGraphAtCrash((g) => g ?? { nodes: snap.graph!.nodes.length, edges: snap.graph!.edges.length });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastCrashAt]);

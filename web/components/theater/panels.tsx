@@ -200,14 +200,15 @@ export function SavingsHero({ d, base, baseRecorded, mode, payout }: { d: Derive
       {base && (
         <div className="mt-3 grid grid-cols-2 gap-2">
           <Compare label="investigation turns" mine={t.investigateTurns} other={base.totals.investigateTurns} otherLabel={otherLabel} durable={durable} />
-          <Compare
-            label={t.usd != null ? "total cost" : "total tokens"}
-            mine={t.usd ?? t.tokens}
-            other={base.totals.usd ?? base.totals.tokens}
-            otherLabel={otherLabel}
-            durable={durable}
-            fmt={t.usd != null ? usd : fmtTok}
-          />
+          {/* Not a cross-run cost: two LLM runs differ in tokens, so only same-run facts sit beside the turn count. */}
+          <div className="rounded-lg bg-black/25 px-3 py-2">
+            <div className="text-[0.72rem] uppercase tracking-[0.1em] text-muted-foreground">steps replayed</div>
+            <div className="num mt-0.5 flex flex-wrap items-baseline gap-x-2 text-[1.35rem] leading-tight font-bold">
+              <span className={durable ? "text-ok" : "text-dup"}>{t.replayedSteps}</span>
+              <span className="text-[0.95rem] font-medium text-muted-foreground">· 0 tokens</span>
+            </div>
+            <div className="text-[0.72rem] text-muted-foreground">finished before the crash, not run again</div>
+          </div>
         </div>
       )}
       <PayoutLine payout={payout} durable={durable} />
@@ -444,7 +445,7 @@ export function ApprovalCard({
       </div>
       {recommendation?.recommendation && (
         <p className="mt-3 rounded-lg bg-black/25 px-3 py-2 text-[0.84rem] leading-snug text-neutral-200">
-          <span className="font-semibold text-foreground">Fraud Investigator recommends {recommendation.recommendation}</span>
+          <span className="font-semibold text-foreground">Fraud Investigator recommends {/^deny/i.test(recommendation.recommendation) ? "deny and refer to SIU" : recommendation.recommendation}</span>
           {recommendation.confidence != null && <span className="text-muted-foreground"> ({Math.round(recommendation.confidence * 100)}%)</span>}
           {recommendation.rationale && <> — {recommendation.rationale}</>}
         </p>
