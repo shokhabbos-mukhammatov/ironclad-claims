@@ -120,7 +120,7 @@ export function createSim(o: Opts) {
           status: "done",
           resultJson: JSON.stringify(
             g.step === "investigate"
-              ? { tokens: tin + tout, recommendation: "deny-refer", confidence: 0.91, rationale: RATIONALE }
+              ? { tokens: tin + tout, recommendation: "deny_refer", confidence: 0.91, rationale: RATIONALE }
               : { tokens: tin + tout },
           ),
           owner: `agent:${ROLE[g.step]}`,

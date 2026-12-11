@@ -128,7 +128,7 @@ function run(mode: "durable" | "naive", setup?: Setup, autoApprove = false) {
   // The first child was already settling: Diagrid replays its investigate, the in-flight settle re-executes.
   assert.equal(kinds(v.children[0], "investigate"), "done,replayed");
   assert.equal(kinds(v.children[0], "settle"), "interrupted,reexec");
-  assert.ok(v.children.every((c) => c.recommendation === "deny-refer"));
+  assert.ok(v.children.every((c) => c.recommendation === "deny_refer"));
   assert.ok(mid && mid.children.every((c) => c.status === "interrupted"), "every in-flight child shows interrupted");
   assert.equal(mid!.parent[1].kind, "waiting"); // the parent's wait on its children lives in Diagrid
   // Referral filed exactly once; the retried file_referral only bumped duplicateAttempts (MERGE).

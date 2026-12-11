@@ -121,7 +121,8 @@ def tool_spans(trace_id: str) -> list[str]:
         kids = span.get("children") or []
         # The gateway records each call as two spans (route + protocol layer); the protocol one has an
         # `mcp.backend <server>` child when the call was forwarded, none when policy refused it.
-        if span.get("operation") == "execute_tool":
+        # Nasiko leaves `operation` empty on gateway spans in current builds; the span name carries it.
+        if span.get("operation") == "execute_tool" or str(span.get("name", "")).startswith("execute_tool"):
             backend = (
                 ", ".join(k["name"] for k in kids if k.get("name", "").startswith("mcp.backend")) or "(no backend call)"
             )

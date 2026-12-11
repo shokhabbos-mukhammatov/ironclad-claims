@@ -180,7 +180,8 @@ export async function fetchGraph(claimId: string, wf?: string): Promise<CaseGrap
 }
 
 export async function fetchRing(claimId: string): Promise<Ring> {
-  const r = await post<Raw>(`${GRAPH}/claims/${encodeURIComponent(claimId)}/ring`, {});
+  // Read-only GET: same answer as POST, but polling must not rewrite ring flags or broadcast a ring event.
+  const r = await getJson<Raw>(`${GRAPH}/claims/${encodeURIComponent(claimId)}/ring`);
   const links = Array.isArray(r?.links)
     ? (r.links as Raw[]).map((l) => ({
         from: str(l.from),

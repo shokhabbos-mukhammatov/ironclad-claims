@@ -1146,11 +1146,14 @@ def _timeline(wf: str) -> dict:
     if not runs and not attempts:
         raise NotFound(f"run {wf} not found")
     run = runs[0]["r"] if runs else None
+    # Keys are "<wf>:<step>". A sweep's children are "<wf>:<claim>", so their keys "<wf>:<claim>:<step>" share
+    # the prefix: keep only this run's own steps (no further ":" after the prefix).
     ledger = [
         r["l"]
         for r in q(
             "MATCH (l:LedgerEntry) WHERE l.key STARTS WITH $p RETURN l {.*} AS l ORDER BY l.createdAt", p=wf + ":"
         )
+        if ":" not in r["l"]["key"][len(wf) + 1 :]
     ]
     decisions = [
         {**r["d"], "evidenceIds": r["ev"], "supersedes": r["sup"]}
