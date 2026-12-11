@@ -8,7 +8,7 @@ export type TurnsProof = { wf: string; claimId: string; turns: number; tokens: n
 export type Proofs = {
   durable: TurnsProof | null; // crashed in investigate, re-executed step answered by the ledger
   naive: TurnsProof | null; // same claim, no ledger
-  ring: { wf: string; claimId: string; members: number; score: number; exactMembers: number | null; exactScore: number | null } | null;
+  ring: { wf: string; claimId: string; members: number; score: number; exactMembers: number | null; exactScore: number | null; sweep?: boolean } | null;
   payout: { wf: string; claimId: string; amount: number; duplicateAttempts: number; crashed: boolean } | null;
 };
 
@@ -73,6 +73,25 @@ export async function loadProofs(): Promise<Proofs> {
       if (members.length > 1)
         ring = { wf: ringRun.wf, claimId: ringRun.claimId, members: members.length, score: me!.ringScore!, exactMembers: null, exactScore: null };
     }
+  }
+
+  // A soft demo reset removes the identity links, so until a run resolves them again the store shows only the
+  // exact-match ring. Then use the ring a sweep run recorded on its Run node (members and score), and keep the
+  // live exact-match count as the "before".
+  if (!ring || (ring.exactMembers != null && ring.members <= ring.exactMembers)) {
+    const sweep = (Array.isArray(raw) ? raw : [])
+      .filter((r) => r.kind === "sweep" && Array.isArray(r.members) && (r.members as unknown[]).length > 1)
+      .sort((a, b) => Number(b.startedAt) - Number(a.startedAt))[0];
+    if (sweep)
+      ring = {
+        wf: String(sweep.wf),
+        claimId: String(sweep.claimId),
+        members: (sweep.members as unknown[]).length,
+        score: Number(sweep.score) || 0,
+        exactMembers: ring?.members ?? null,
+        exactScore: ring?.score ?? null,
+        sweep: true,
+      };
   }
 
   // Payout: a run that settled its own claim.

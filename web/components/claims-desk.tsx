@@ -150,7 +150,7 @@ function Proof({ live, value, label, sub, links, tone }: { live: boolean | null;
 }
 
 const runHref = (wf: string, claimId: string, mode?: Mode) => `/runs/${encodeURIComponent(wf)}?claim=${encodeURIComponent(claimId)}${mode ? `&mode=${mode}` : ""}`;
-const README_RESULT = { href: `${REPO}/README.md#the-result-measured-on-december-11-2026`, text: "README results", external: true };
+const README_RESULT = { href: `${REPO}/README.md#benchmark-baseline-vs-ours`, text: "README results", external: true };
 
 // The three numbers of the pitch, one short line each. Turns, not tokens: token counts vary per run.
 function Headline({ p }: { p: Proofs | null | undefined }) {
@@ -179,7 +179,7 @@ function Headline({ p }: { p: Proofs | null | undefined }) {
         label="in the fraud ring, after identity resolution"
         tone="text-fraud"
         sub={`Exact matching alone sees ${ring?.exactMembers ?? 2}.`}
-        links={ring ? [{ href: runHref(ring.wf, ring.claimId), text: "see the case graph" }] : [README_RESULT]}
+        links={ring ? [ring.sweep ? { href: `/sweeps/${encodeURIComponent(ring.wf)}?claim=${encodeURIComponent(ring.claimId)}`, text: "see the ring sweep" } : { href: runHref(ring.wf, ring.claimId), text: "see the case graph" }] : [README_RESULT]}
       />
       <Proof
         live={p === undefined ? null : !!p?.payout}
