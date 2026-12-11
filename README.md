@@ -5,7 +5,7 @@ No claim lost · no LLM work paid twice · no payout made twice — on at-least-
 
 Built at **Durable Agents Hack Day: Agents That Won't Quit** (AWS Builder Loft, San Francisco, December 11, 2026) with **Diagrid** · **CrewAI** · **Relate by Neo4j** · **Nasiko**.
 
-> **Judges, start here:** [the idea](#the-idea-in-60-seconds) → [the benchmark](#benchmark-baseline-vs-ours) → [the proof](#proof-every-failure-mode-on-the-real-system) → [how it works](#how-it-works) → [verify it yourself](#verify-it-yourself) → [the exact vocabulary](CONTEXT.md) → [why it matters](WHY-IT-MATTERS.md) (sourced, one page; machine-readable: [why-it-matters.json](why-it-matters.json))
+> **Judges, start here:** [the idea](#the-idea-in-60-seconds) → [the benchmark](#benchmark-baseline-vs-ours) → [the proof](#proof-every-failure-mode-on-the-real-system) → [how it works](#how-it-works) → [verify it yourself](#verify-it-yourself) → [stored state](#stored-state) and [known limits](#known-limits) → [the exact vocabulary](CONTEXT.md) → [why it matters](WHY-IT-MATTERS.md) (sourced, one page; machine-readable: [why-it-matters.json](why-it-matters.json))
 
 ---
 
@@ -129,8 +129,30 @@ Prerequisites: Python 3.13 with `uv`, Node 20+, Docker Desktop, a Diagrid accoun
 3. **Orchestrator on Diagrid:** `cd orchestrator && uv run diagrid dev run -f dev.yaml --project default --approve` (Windows: `run.ps1`).
 4. **UI:** `cd web && npm install && npm run dev` → http://localhost:3000.
 
-**Interrupt and recover:** open claim `CLM-1017`, click **Kill during investigation**, then **Investigate (durable)**. The worker dies mid-investigation; the screen shows *worker DOWN — workflow RUNNING*. Restart the orchestrator with the same command — nothing is re-sent; Diagrid hands the same run to the new worker, the investigation is recovered from the ledger, and the adjuster card appears. The same run id identifies the run in the UI, Diagrid, Nasiko and Relate.
+**Interrupt and recover (by hand):** on the claims desk click **Run the demo · CLM-1017** (or **Investigate** on any claim). On the run page, click **Kill worker** in the *Interrupt it* toolbar once at least two steps are green, or **during investigation** to have the worker killed 8 s into the investigation. The worker process exits (`os._exit`), and the screen shows *Worker DOWN · workflow RUNNING*. Restart the orchestrator with the same command (step 3). Nothing is re-sent: Diagrid hands the same run to the new worker, the finished steps are replayed, the interrupted step re-executes (as a ledger hit when the agent finished meanwhile), and the run completes. The run id is the same in the UI, the Diagrid console, the Nasiko session `ironclad-<run id>` and Relate.
 
+**Recovery test (automated):** `cd e2e && node scenarios.mjs --list`, then `node scenarios.mjs --scenario=<name>`. Each scenario kills the real worker, restarts it, asserts the outcome against Diagrid's history, Nasiko's turns and Relate's attempts, records a video, and writes its row to [`e2e/RESULTS.json`](e2e/RESULTS.json). `ops/start-all.ps1`, `ops/stop-all.ps1` and `ops/preflight.ps1` bring the whole stack up, take it down, and check it.
+
+---
+
+## Stored state
+
+| What | Where it lives | Survives the worker dying because |
+|---|---|---|
+| Workflow progress: which steps finished, their results, timers, the pending adjuster event | **Diagrid** (Dapr workflow history, Diagrid Cloud) | It is outside the worker; a new worker replays it |
+| The ledger of finished agent work, step attempts, the case graph, decisions, payouts, referrals | **Relate** (embedded graph database, written only by the graph service, which is never killed in the demo) | The agent writes its own result; writes are durable on disk (8 hard kills, 0 committed writes lost) |
+| Agent turns, tokens and cost | **Nasiko** (per session `ironclad-<run id>`) | Recorded by the platform the agents run in, independently of this code |
+
+---
+
+## Known limits
+
+- **An agent that dies together with the worker is paid again.** The ledger saves work the agent *finished*; an agent turn cut off mid-way is re-run on the restarted step. Per-call durability inside the crew would close this (see *What's next*).
+- **The graph service is a single writer and is not killed in the demo.** It holds the ledger; in production that role would be a replicated database.
+- **A claim is paid at most once, ever** ([ADR-0002](docs/adr/0002-one-payout-per-claim.md)): a legitimate second payment must be filed as a new claim.
+- **A ring is identified by its exact members** ([ADR-0003](docs/adr/0003-ring-identity-is-its-member-set.md)): a ring that gains a claim gets a second referral.
+- **Single runs, not a benchmark suite:** each scenario was measured once; token counts vary between LLM runs, the investigator turn count (1 vs 2) does not.
+- **Fictional data, simulated payments:** all claims and people are made up; a payout is a record in the graph, not a bank transfer.
 ---
 
 ## What's next
@@ -148,7 +170,5 @@ Each item comes from something measured or found while building today; the desig
 ---
 
 ## Credits
-
-All claims, people, phones, addresses and bank accounts are fictional; the payment API is simulated (a payout is a record in the graph).
 
 All code in this repository was written during the hackathon. Patterns from Diagrid's [catalyst-quickstarts](https://github.com/diagridio/catalyst-quickstarts) and Nasiko's CrewAI A2A agent template ([Nasiko-Labs/nasiko](https://github.com/Nasiko-Labs/nasiko), Apache-2.0). Built with Dapr workflows (Diagrid), CrewAI, Relate by Neo4j (`relate-db`), Nasiko, FastAPI, Next.js, Tailwind CSS, shadcn/ui, cmdk and Magic UI (MIT), with Anthropic Claude as the model.
