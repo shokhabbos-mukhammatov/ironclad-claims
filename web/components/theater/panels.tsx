@@ -475,12 +475,14 @@ export function ChaosPanel({
   onKill,
   onKillDuring,
   onRateLimit,
+  onKillAfterPayout,
 }: {
   d: Derived;
   workerAlive: boolean;
   onKill: () => Promise<void>;
   onKillDuring: (step: string) => Promise<void>;
   onRateLimit: () => Promise<void>;
+  onKillAfterPayout?: () => Promise<void>;
 }) {
   const off = !workerAlive || d.finished;
   return (
@@ -510,6 +512,19 @@ export function ChaosPanel({
             <Zap className="size-4 text-run" /> Inject 429 ×2
           </Button>
         </div>
+        {onKillAfterPayout && (
+          <Button
+            variant="outline"
+            size="lg"
+            disabled={off}
+            onClick={onKillAfterPayout}
+            className="h-10"
+            aria-label="Kill the worker right after the payout is written"
+            title="Dies after the payout is written but before Diagrid records settle as done: Diagrid re-runs settle and the payout MERGE absorbs the repeat"
+          >
+            <Skull className="size-4 text-red-300" /> Kill right after the payout
+          </Button>
+        )}
       </div>
     </Panel>
   );

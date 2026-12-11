@@ -385,6 +385,15 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
         return `Orchestrator unreachable: ${(e as Error).message}`;
       }
     },
+    killAfterPayout: async () => {
+      if (!live) return "Kill after payout needs the live system (not simulated)";
+      try {
+        await post(`${ORCH}/chaos/kill`, { point: "settle:after-payout", wf });
+        return "Armed: kill right after the payout is written";
+      } catch (e) {
+        return `Orchestrator unreachable: ${(e as Error).message}`;
+      }
+    },
     rateLimit: async (count: number) => {
       if (!live) {
         simRef.current?.rateLimit(count);

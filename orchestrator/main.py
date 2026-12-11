@@ -40,7 +40,10 @@ RETRY = wf.RetryPolicy(
 )
 
 http = httpx.Client(timeout=httpx.Timeout(10.0, read=30.0))
-chaos = {"kill_during": None, "kill_delay": 3.0, "rate_limit": 0}
+chaos = {"kill_during": None, "kill_delay": 3.0, "rate_limit": 0, "kill_point": None}
+# Named crash points inside a step. "settle:after-payout" dies after the payout is written but before Diagrid
+# records the step as done: the hardest exactly-once case (side effect done, completion lost).
+KILL_POINTS = {"settle:after-payout"}
 chaos_lock = threading.Lock()
 
 
@@ -141,6 +144,16 @@ def maybe_kill(step: str, wf_id: str) -> None:
         threading.Timer(delay, die, kwargs={"detail": {"duringStep": step}, "wf_id": wf_id}).start()
 
 
+def chaos_point(name: str, wf_id: str) -> None:
+    with chaos_lock:
+        armed = chaos["kill_point"] == name
+        if armed:
+            chaos["kill_point"] = None
+    if armed:
+        log(f"chaos: this worker (pid {PID}) dies at {name}")
+        die(detail={"duringStep": name.split(":")[0], "point": name}, wf_id=wf_id)
+
+
 def die(detail: dict | None = None, wf_id: str | None = None) -> None:
     try:
         graph("POST", "/events/chaos", {"kind": "kill", "wf": wf_id, "detail": {"pid": PID, **(detail or {})}})
@@ -216,6 +229,7 @@ def settle(inp):
     if d["approved"]:
         payout = graph("POST", "/payouts", {"claimId": inp["claimId"], "amount": inp["amount"],
                                             "approvedBy": d["approver"], "wf": inp["wf"]})
+        chaos_point("settle:after-payout", inp["wf"])  # demo: paid, but the step never reports done
     return {"outcome": outcome, "decisionId": dec.get("id"), "payout": payout}, {}
 
 
@@ -422,18 +436,25 @@ def decide(wf_id: str, body: Decision):
 class Kill(BaseModel):
     delaySeconds: float | None = None
     duringStep: str | None = None
+    point: str | None = None
     wf: str | None = None
 
 
 @app.post("/chaos/kill")
 def chaos_kill(body: Kill):
+    if body.point:
+        if body.point not in KILL_POINTS:
+            raise HTTPException(400, f"point must be one of {sorted(KILL_POINTS)}")
+        with chaos_lock:
+            chaos["kill_point"] = body.point
+        return {"armed": body.point, "pid": PID}
     if body.duringStep:
         if body.duringStep not in STEPS:
             raise HTTPException(400, f"duringStep must be one of {STEPS}")
         # Default 8 s: inside the ~30 s investigation, and late enough that the agent call is already in flight.
         delay = body.delaySeconds if body.delaySeconds is not None else 8.0
         with chaos_lock:
-            chaos["kill_during"], chaos["kill_delay"] = body.duringStep, max(delay, 0.5)
+            chaos["kill_during"], chaos["kill_delay"] = body.duringStep, max(delay, 0.0)
         return {"armed": body.duringStep, "delaySeconds": chaos["kill_delay"], "pid": PID}
     threading.Timer(body.delaySeconds if body.delaySeconds is not None else 0.3, die, kwargs={"wf_id": body.wf}).start()
     return {"dying": PID}

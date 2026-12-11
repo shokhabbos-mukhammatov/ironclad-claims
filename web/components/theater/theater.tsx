@@ -242,6 +242,7 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
             onKill={() => say(actions.kill())}
             onKillDuring={(s) => say(actions.killDuring(s))}
             onRateLimit={() => say(actions.rateLimit(2))}
+            onKillAfterPayout={() => say(actions.killAfterPayout())}
           />
           {!snap.graphServiceUp && phase === "live" && (
             <div className="rounded-xl border border-crash/40 bg-crash/10 px-4 py-3 text-[0.85rem] text-red-200">
