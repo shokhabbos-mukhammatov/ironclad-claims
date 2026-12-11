@@ -74,16 +74,37 @@ export type ClaimSummary = {
 };
 
 export type GraphNode = { id: string; label: string; caption: string; props: Record<string, unknown> };
-export type GraphEdge = { id: string; from: string; to: string; type: string };
+export type GraphEdge = { id: string; from: string; to: string; type: string; props?: Record<string, unknown> };
 export type CaseGraph = { nodes: GraphNode[]; edges: GraphEdge[] };
 export type Ring = {
   members: string[];
-  links: { from: string; to: string; via: string; kind: string }[];
+  links: { from: string; to: string; via: string; kind: string; resolved: boolean; resolvedVia: string | null }[];
   score: number;
   explanation: string;
+  // Exact-match result (no SAME_AS hops): the "before identity resolution" half of the story.
+  unresolvedScore: number | null;
+  unresolvedMembers: string[] | null;
+  variants: string[]; // every spelling of every shared identifier, for highlighting graph nodes
 };
 
-export type Baseline = { wf: string; attempts: Attempt[]; payout: Payout | null; startedAt: number; recorded: boolean };
+/** Nasiko's own per-turn record for a run (GET :7400/runs/{wf}/nasiko): independent of our StepAttempts. */
+export type NasikoStep = { turns: number; tokens: number; costUsd: number };
+export type NasikoRun = {
+  available: boolean;
+  sessionUrl: string | null;
+  turns: { step: string; role: string; tokens: number; costUsd: number; calls: number; turnStart: number }[];
+  byStep: Record<string, NasikoStep>;
+  totals: NasikoStep;
+};
+
+export type Baseline = {
+  wf: string;
+  attempts: Attempt[];
+  payout: Payout | null;
+  startedAt: number;
+  recorded: boolean;
+  nasiko: NasikoRun | null;
+};
 
 export type Snapshot = {
   source: "live" | "mock";
@@ -100,6 +121,7 @@ export type Snapshot = {
   chaos: ChaosEvent[];
   graph: CaseGraph | null;
   ring: Ring | null;
+  nasiko: NasikoRun | null;
   baseline: Baseline | null;
   graphServiceUp: boolean;
 };

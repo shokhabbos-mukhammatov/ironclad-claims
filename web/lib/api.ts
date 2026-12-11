@@ -9,6 +9,7 @@ import type {
   Evidence,
   LedgerEntry,
   Mode,
+  NasikoRun,
   Payout,
   Ring,
   Run,
@@ -24,7 +25,8 @@ export async function getJson<T = unknown>(url: string, init?: RequestInit & { t
   const res = await fetch(url, {
     ...init,
     headers: init?.body ? { "content-type": "application/json", ...init?.headers } : init?.headers,
-    signal: AbortSignal.timeout(init?.timeoutMs ?? 2500),
+    // Generous: the graph service can be slow under load, and a timeout reads as "unreachable" on stage.
+    signal: AbortSignal.timeout(init?.timeoutMs ?? 6000),
     cache: "no-store",
   });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
@@ -152,30 +154,81 @@ export async function fetchTimeline(wf: string): Promise<TimelineData> {
   };
 }
 
-export async function fetchGraph(claimId: string): Promise<CaseGraph> {
-  const g = await getJson<Raw>(`${GRAPH}/claims/${encodeURIComponent(claimId)}/graph?hops=2`);
+/** Evidence/Decision nodes from other runs of the same claim are dropped: the panel shows this run's case file. */
+export async function fetchGraph(claimId: string, wf?: string): Promise<CaseGraph> {
+  // hops=4 reaches resolved phone/address variants (SAME_AS hops), see graph/README.md.
+  const g = await getJson<Raw>(`${GRAPH}/claims/${encodeURIComponent(claimId)}/graph?hops=4`);
   const nodes = (Array.isArray(g?.nodes) ? (g.nodes as Raw[]) : []).map((n) => ({
     id: str(n.id),
     label: str(n.label ?? (Array.isArray(n.labels) ? n.labels[0] : ""), "Node"),
     caption: str(n.caption ?? n.id),
     props: (n.props as Record<string, unknown>) ?? {},
   }));
-  const ids = new Set(nodes.map((n) => n.id));
+  const mine = (n: (typeof nodes)[number]) => !wf || !["Evidence", "Decision"].includes(n.label) || n.props.wf == null || n.props.wf === wf;
+  const kept = nodes.filter(mine);
+  const ids = new Set(kept.map((n) => n.id));
   const edges = (Array.isArray(g?.edges) ? (g.edges as Raw[]) : [])
-    .map((e) => ({ id: str(e.id ?? `${e.from}-${e.type}-${e.to}`), from: str(e.from), to: str(e.to), type: str(e.type) }))
+    .map((e) => ({
+      id: str(e.id ?? `${e.from}-${e.type}-${e.to}`),
+      from: str(e.from),
+      to: str(e.to),
+      type: str(e.type),
+      props: (e.props as Record<string, unknown>) ?? {},
+    }))
     .filter((e) => ids.has(e.from) && ids.has(e.to));
-  return { nodes, edges };
+  return { nodes: kept, edges };
 }
 
 export async function fetchRing(claimId: string): Promise<Ring> {
   const r = await post<Raw>(`${GRAPH}/claims/${encodeURIComponent(claimId)}/ring`, {});
+  const links = Array.isArray(r?.links)
+    ? (r.links as Raw[]).map((l) => ({
+        from: str(l.from),
+        to: str(l.to),
+        via: str(l.via),
+        kind: str(l.kind),
+        resolved: l.resolved === true,
+        resolvedVia: l.resolvedVia == null ? null : str(l.resolvedVia),
+      }))
+    : [];
+  const variants = new Set<string>();
+  for (const l of links) [l.via, l.resolvedVia].forEach((v) => v && variants.add(v));
+  for (const sh of Array.isArray(r?.shared) ? (r.shared as Raw[]) : []) {
+    if (sh.via) variants.add(str(sh.via));
+    if (Array.isArray(sh.variants)) (sh.variants as unknown[]).forEach((v) => variants.add(str(v)));
+  }
   return {
     members: Array.isArray(r?.members) ? (r.members as unknown[]).map((m) => str(m)) : [],
-    links: Array.isArray(r?.links)
-      ? (r.links as Raw[]).map((l) => ({ from: str(l.from), to: str(l.to), via: str(l.via), kind: str(l.kind) }))
-      : [],
+    links,
     score: num(r?.score),
     explanation: str(r?.explanation),
+    unresolvedScore: numOrNull(r?.unresolvedScore),
+    unresolvedMembers: Array.isArray(r?.unresolvedMembers) ? (r.unresolvedMembers as unknown[]).map((m) => str(m)) : null,
+    variants: [...variants],
+  };
+}
+
+export async function fetchNasiko(wf: string): Promise<NasikoRun> {
+  const n = await getJson<Raw>(`${GRAPH}/runs/${encodeURIComponent(wf)}/nasiko`, { timeoutMs: 6000 });
+  const step = (v: unknown) => {
+    const o = (v ?? {}) as Raw;
+    return { turns: num(o.turns), tokens: num(o.tokens), costUsd: num(o.costUsd) };
+  };
+  const byStep: NasikoRun["byStep"] = {};
+  for (const [k, v] of Object.entries((n?.byStep as Raw) ?? {})) byStep[k] = step(v);
+  return {
+    available: n?.available === true,
+    sessionUrl: n?.sessionUrl ? str(n.sessionUrl) : null,
+    turns: (Array.isArray(n?.turns) ? (n.turns as Raw[]) : []).map((t) => ({
+      step: str(t.step),
+      role: str(t.role),
+      tokens: num(t.tokens),
+      costUsd: num(t.costUsd),
+      calls: num(t.calls, 1),
+      turnStart: toMs(t.turnStart) ?? 0,
+    })),
+    byStep,
+    totals: step(n?.totals),
   };
 }
 

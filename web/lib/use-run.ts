@@ -7,6 +7,7 @@ import {
   ORCH,
   claimFromWf,
   fetchGraph,
+  fetchNasiko,
   fetchRing,
   fetchTimeline,
   getJson,
@@ -36,6 +37,7 @@ const EMPTY = (wf: string, source: Snapshot["source"]): Snapshot => ({
   chaos: [],
   graph: null,
   ring: null,
+  nasiko: null,
   baseline: null,
   graphServiceUp: true,
 });
@@ -57,7 +59,10 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
   // Probe the graph service once; unreachable -> scripted mock so the screen is never blank.
   useEffect(() => {
     if (opts.forceMock) return;
-    getJson(`${GRAPH}/health`, { timeoutMs: 1500 })
+    // Two tries with a generous timeout: a slow graph service must not silently flip the stage into mock mode.
+    const probe = () => getJson(`${GRAPH}/health`, { timeoutMs: 5000 });
+    probe()
+      .catch(() => new Promise((r) => setTimeout(r, 1000)).then(probe))
       .then(() => setPhase("live"))
       .catch(() => {
         setFallback(true);
@@ -120,7 +125,7 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
     };
     const refreshWorker = async () => {
       try {
-        const w = await getJson<Record<string, unknown>>(`${GRAPH}/worker/status`, { timeoutMs: 1500 });
+        const w = await getJson<Record<string, unknown>>(`${GRAPH}/worker/status`, { timeoutMs: 4000 });
         if (stop) return;
         applyWorker(w);
       } catch {
@@ -149,10 +154,36 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
       const cid = claimId;
       if (!cid) return;
       try {
-        const g = await fetchGraph(cid);
+        const g = await fetchGraph(cid, wf);
         if (!stop) setSnap((s) => ({ ...s, graph: g }));
       } catch {
         /* keep last graph */
+      }
+    };
+
+    // Nasiko's per-turn record: the independent token/$ witness (cached 2 s by the graph service).
+    const refreshNasiko = async () => {
+      try {
+        const n = await fetchNasiko(wf);
+        if (!stop) setSnap((s) => ({ ...s, nasiko: n }));
+      } catch {
+        /* keep the last record; derive() falls back to Relate attempts if there is none */
+      }
+    };
+
+    // Ring: polled from detect_ring on (identity resolution lands mid-step), and on every "resolve" event.
+    let ringFetched = false;
+    const refreshRing = async (force = false) => {
+      const s = snapRef.current;
+      const started = s.attempts.some((a) => a.step === "detect_ring");
+      const done = s.attempts.some((a) => a.step === "notify" && a.endedAt != null);
+      if (!claimId || (!force && (!started || (done && ringFetched)))) return;
+      try {
+        const ring = await fetchRing(claimId);
+        ringFetched = true;
+        if (!stop) setSnap((x) => ({ ...x, ring }));
+      } catch {
+        /* keep the last ring */
       }
     };
 
@@ -173,10 +204,14 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
           .map((r) => normRun(r))
           .filter((r): r is NonNullable<typeof r> => !!r && r.wf !== wf && r.mode !== myMode)
           .sort((x, y) => y.startedAt - x.startedAt)[0];
-        if (!other || other.wf === cur.baseline?.wf) return;
-        const t = await fetchTimeline(other.wf);
+        if (!other) return;
+        // Refetched every time: the comparison run may still be in progress.
+        const [t, n] = await Promise.all([fetchTimeline(other.wf), fetchNasiko(other.wf).catch(() => null)]);
         if (!stop)
-          setSnap((x) => ({ ...x, baseline: { wf: other.wf, attempts: t.attempts, payout: t.payout, startedAt: other.startedAt, recorded: false } }));
+          setSnap((x) => ({
+            ...x,
+            baseline: { wf: other.wf, attempts: t.attempts, payout: t.payout, startedAt: other.startedAt, recorded: false, nasiko: n },
+          }));
       } catch {
         /* no baseline yet */
       }
@@ -187,12 +222,24 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
     refreshDiagrid();
     refreshGraph();
     refreshBaseline();
+    refreshNasiko();
+    // At most one request in flight per poller, so a slow service is not buried under overlapping polls.
+    const single = (f: () => Promise<unknown>) => {
+      let busy = false;
+      return () => {
+        if (busy) return;
+        busy = true;
+        f().finally(() => (busy = false));
+      };
+    };
     const timers = [
-      setInterval(refreshTimeline, 2000),
-      setInterval(refreshWorker, 1000),
-      setInterval(refreshDiagrid, 2000),
-      setInterval(refreshGraph, 3000),
-      setInterval(refreshBaseline, 10_000),
+      setInterval(single(refreshNasiko), 3000),
+      setInterval(single(refreshRing), 5000),
+      setInterval(single(refreshTimeline), 2000),
+      setInterval(single(refreshWorker), 1000),
+      setInterval(single(refreshDiagrid), 2000),
+      setInterval(single(refreshGraph), 3000),
+      setInterval(single(refreshBaseline), 10_000),
     ];
 
     // SSE: chaos and heartbeats are applied directly; every other write just triggers a refetch.
@@ -202,6 +249,7 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
       debounce = setTimeout(() => {
         refreshTimeline();
         refreshGraph();
+        refreshRing();
       }, 200);
     };
     const es = new EventSource(`${GRAPH}/events`);
@@ -222,6 +270,10 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
       kick();
     });
     es.addEventListener("worker", (e) => applyWorker(parse(e).d));
+    es.addEventListener("resolve", () => {
+      refreshRing(true);
+      refreshGraph();
+    });
     for (const t of ["run", "attempt_start", "attempt_end", "ledger", "evidence", "decision", "payout"]) {
       es.addEventListener(t, (e) => {
         // Apply attempt starts optimistically for snappier bars; the refetch reconciles.
@@ -245,17 +297,6 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
     };
   }, [phase, wf, claimId, opts.mode]);
 
-  // Ring: ask once detect_ring has finished (it lights up as the investigation proceeds).
-  const ringAsked = useRef(false);
-  const ringReady = snap.attempts.some((a) => a.step === "detect_ring" && a.endedAt != null);
-  useEffect(() => {
-    if (phase !== "live" || !claimId || !ringReady || ringAsked.current) return;
-    ringAsked.current = true;
-    fetchRing(claimId)
-      .then((ring) => setSnap((s) => ({ ...s, ring })))
-      .catch(() => (ringAsked.current = false));
-  }, [phase, claimId, ringReady]);
-
   const derived = useMemo(
     () =>
       derive({
@@ -264,6 +305,7 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
         worker: snap.worker,
         diagrid: snap.diagrid,
         ledger: snap.ledger,
+        nasiko: snap.nasiko,
         wf,
         runStartedAt: snap.run?.startedAt ?? null,
         now,
@@ -280,6 +322,7 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
             worker: null,
             diagrid: { status: "COMPLETED", currentStep: null, reachable: true, checkedAt: 0 },
             ledger: [],
+            nasiko: snap.baseline.nasiko,
             wf: snap.baseline.wf,
             runStartedAt: snap.baseline.startedAt,
             now: snap.baseline.startedAt,

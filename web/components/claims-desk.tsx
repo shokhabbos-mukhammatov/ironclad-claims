@@ -153,10 +153,10 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
                     className="h-10 px-3 text-[0.9rem]"
                     disabled={!!busy}
                     onClick={() => investigate(c, "naive")}
-                    aria-label={`Investigate claim ${c.id} in naive mode, without durability`}
+                    aria-label={`Investigate claim ${c.id} in naive mode, without the idempotency ledger`}
                   >
                     {busy === `${c.id}:naive` && <Loader2 className="size-4 animate-spin" />}
-                    naive
+                    naive <span className="font-normal opacity-70">no ledger</span>
                   </Button>
                 </div>
               </motion.li>
@@ -181,7 +181,7 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
                       href="/runs/claim-C-1042-naive?mock=1&mode=naive&claim=C-1042"
                       className="flex items-center justify-between rounded-lg border border-white/10 px-3 py-2.5 text-foreground hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring outline-none"
                     >
-                      Scripted demo · naive comparison <ArrowRight className="size-4" />
+                      Scripted demo · no ledger (at-least-once) <ArrowRight className="size-4" />
                     </Link>
                   </div>
                 ) : (
@@ -228,7 +228,7 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
               </li>
               <li>
                 <span className="mr-2 inline-block h-2.5 w-5 rounded-[3px] bg-dup align-middle" />
-                naive mode: finished work done again
+                naive (no ledger): the interrupted agent turn is paid for twice
               </li>
               <li>
                 <span className="mr-2 inline-block h-3 w-[3px] bg-crash align-middle shadow-[0_0_8px_2px_rgb(239_68_68/0.6)]" />

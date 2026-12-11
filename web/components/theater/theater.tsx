@@ -11,7 +11,7 @@ import type { LedgerEntry, Mode } from "@/lib/types";
 import { Brand, Dot, Pill, money } from "@/components/ui-bits";
 import { Timeline } from "./timeline";
 import { CaseGraph } from "./case-graph";
-import { ApprovalCard, ChaosPanel, CostLedger, Receipts } from "./panels";
+import { ApprovalCard, ChaosPanel, CostLedger, Receipts, SavingsHero } from "./panels";
 
 function investigatorResult(ledger: LedgerEntry[], wf: string) {
   try {
@@ -42,7 +42,7 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
   const downFor = now - (w.downSince ?? lastCrash?.at ?? now);
   const justBack = !down && lastCrash?.restartAt != null && now - lastCrash.restartAt < 9000;
   const dg = snap.diagrid;
-  const dgStatus = dg?.status ?? (phase === "probing" ? "…" : "UNKNOWN");
+  const dgStatus = dg?.status ?? (phase === "probing" ? "…" : "unreachable");
   const claim = snap.claim;
   const resumedAt = lastCrash?.restartAt != null ? d.lanes.find((l) => l.segments.some((s) => s.start >= lastCrash.restartAt! && s.kind !== "replayed"))?.step : null;
 
@@ -75,8 +75,9 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
                 MOCK{fallback ? " · backend offline" : ""}
               </Pill>
             )}
-            <Pill tone={mode === "durable" ? "ok" : "dup"} className="uppercase tracking-wider">
-              {mode}
+            <Pill tone={mode === "durable" ? "ok" : "dup"} className="tracking-wide" title={mode === "naive" ? "Diagrid replay without the Relate ledger: plain at-least-once" : "Diagrid replay + Relate idempotency ledger"}>
+              <span className="uppercase">{mode}</span>
+              <span className="font-normal opacity-80">{mode === "durable" ? "· with ledger" : "· no ledger (at-least-once)"}</span>
             </Pill>
             <Pill tone={/complet/i.test(dgStatus) ? "ok" : /fail|terminat/i.test(dgStatus) ? "crash" : "bright"} title="Workflow status from Diagrid Catalyst (via the orchestrator)">
               Diagrid · {dgStatus}
@@ -104,17 +105,17 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
               href={diagridUrl(wf)}
               target="_blank"
               rel="noreferrer"
-              className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1.5 text-[0.8rem] text-slate-300 hover:bg-white/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
+              className="flex items-center gap-1.5 rounded-md border border-sky-300/40 bg-sky-400/15 px-3 py-1.5 text-[0.85rem] font-semibold text-sky-100 hover:bg-sky-400/25 focus-visible:ring-2 focus-visible:ring-ring outline-none"
             >
-              Diagrid console <ArrowUpRight className="size-3.5" aria-hidden />
+              Open run in Diagrid console <ArrowUpRight className="size-4" aria-hidden />
             </a>
             <a
-              href={NASIKO}
+              href={snap.nasiko?.sessionUrl ?? NASIKO}
               target="_blank"
               rel="noreferrer"
               className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1.5 text-[0.8rem] text-slate-300 hover:bg-white/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
             >
-              Nasiko traces <ArrowUpRight className="size-3.5" aria-hidden />
+              Nasiko session <ArrowUpRight className="size-3.5" aria-hidden />
             </a>
           </div>
         </div>
@@ -131,14 +132,19 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
             className="overflow-hidden border-b border-crash/50 bg-gradient-to-r from-crash/30 via-crash/15 to-crash/5"
             role="alert"
           >
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-3">
-              <div className="flex items-center gap-3 text-[1.35rem] font-bold tracking-tight text-red-100">
-                <ServerCrash className="size-6 text-red-300" aria-hidden />
-                Worker DOWN <span className="num font-mono">{fmtDur(downFor)}</span>
-                <span className="text-red-300">—</span> workflow{" "}
-                <span className="rounded bg-white/10 px-2 py-0.5 text-foreground">{/complet/i.test(dgStatus) ? dgStatus : "RUNNING"}</span>
+            <div className="flex flex-wrap items-center gap-x-8 gap-y-2 px-5 py-4">
+              <div className="flex items-center gap-4 text-[2.3rem] leading-none font-extrabold tracking-tight text-white">
+                <ServerCrash className="size-10 text-red-300" aria-hidden />
+                <span>
+                  Worker <span className="text-red-300">DOWN</span>
+                </span>
+                <span className="num rounded-lg bg-black/30 px-3 py-1 font-mono text-red-100">{fmtDur(downFor)}</span>
+                <span className="text-red-300/80">·</span>
+                <span className="text-[1.7rem] font-bold">
+                  workflow <span className="rounded-md bg-white/15 px-2.5 py-0.5">{/complet/i.test(dgStatus) ? dgStatus : "RUNNING"}</span>
+                </span>
               </div>
-              <div className="text-[0.92rem] text-red-100/85">
+              <div className="max-w-[44rem] text-[1rem] leading-snug text-red-50/90">
                 {lastCrash ? `${lastCrash.detail}. ` : ""}Diagrid holds the workflow state; this screen is fed by the graph service, which never died.
               </div>
             </div>
@@ -161,7 +167,7 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
               <div className="text-[0.92rem] text-emerald-100/85">
                 {mode === "durable"
                   ? `Diagrid replayed ${d.totals.replayedSteps} completed step${d.totals.replayedSteps === 1 ? "" : "s"} from history (0 tokens) and resumed${resumedAt ? ` at ${resumedAt}` : ""}.`
-                  : "Naive worker has no history: it starts the whole investigation over."}
+                  : `Diagrid replayed ${d.totals.replayedSteps} completed step${d.totals.replayedSteps === 1 ? "" : "s"} too, but with no ledger the interrupted step runs its agent again (plain at-least-once).`}
               </div>
             </div>
           </motion.div>
@@ -173,6 +179,7 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
           <Timeline d={d} now={now} live={!d.finished} />
         </div>
         <aside className="col-span-12 flex flex-col gap-4 xl:col-span-4">
+          <SavingsHero d={d} base={baselineDerived} baseRecorded={!!snap.baseline?.recorded} mode={mode} />
           <ApprovalCard
             d={d}
             now={now}
@@ -196,11 +203,11 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
             </div>
           )}
         </aside>
-        <div className="col-span-12 xl:col-span-7">
+        <div className="col-span-12 2xl:col-span-7">
           <CaseGraph graph={snap.graph} ring={snap.ring} claimId={claimId} survived={graphAtCrash} crashed={d.crashes.length > 0} />
         </div>
-        <div className="col-span-12 xl:col-span-5">
-          <Receipts d={d} diagrid={dg} />
+        <div className="col-span-12 2xl:col-span-5">
+          <Receipts d={d} diagrid={dg} diagridHref={diagridUrl(wf)} nasiko={snap.nasiko} />
         </div>
       </div>
 

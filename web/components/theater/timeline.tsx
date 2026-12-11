@@ -51,19 +51,18 @@ function label(s: Segment): string {
     case "duplicate":
       return s.live ? "running again…" : `ran again · ${t || "0 tok"} wasted`;
     case "ledger":
-      return "ledger hit · 0 tok";
+      return "ledger hit · reused · 0 tok";
     case "replayed":
-      return "replayed · 0 tok";
+      return "replayed · 0 tokens spent";
   }
 }
 
 const LEGEND: [string, string][] = [
   ["bg-ok", "done"],
   ["bg-run bar-live", "running"],
-  ["ghost-bar", "replayed · 0 tok"],
+  ["ghost-bar", "replayed · 0 tokens spent"],
   ["bg-ok ring-2 ring-inset ring-white/70", "re-executed"],
-  ["bg-ledger", "ledger hit"],
-  ["bg-dup", "ran again (naive)"],
+  ["bg-ledger", "ledger hit · work reused"],
   ["hatch-crash ring-1 ring-inset ring-crash", "killed"],
 ];
 
@@ -176,9 +175,18 @@ export function Timeline({ d, now, live }: { d: Derived; now: number; live: bool
                 const width = Math.max(pct(s.end) - left, 0.45);
                 const text = label(s);
                 const px = (width / 100) * w;
-                const inside = px > text.length * 7.6 + (s.attempt > 1 ? 36 : 20);
-                // A narrow bar immediately followed by another (the instant adjuster_gate activity, then its wait) yields its label.
-                const crowded = !inside && l.segments.some((o) => o !== s && o.start >= s.end - 1 && pct(o.start) - pct(s.end) < 3);
+                const labelPx = text.length * 7.6 + (s.attempt > 1 ? 36 : 20);
+                const inside = px > labelPx;
+                // Outside labels go right of the bar (left of it near the track's right edge), switch sides when the
+                // neighbouring bar leaves no room, and yield when neither side has room (e.g. the instant
+                // adjuster_gate activity right before its wait).
+                const room = (fromPct: number, toPct: number) => ((toPct - fromPct) / 100) * w;
+                const blockedLeft = left < (labelPx / w) * 100 || l.segments.some((o) => o !== s && o.end <= s.start + 1 && room(pct(o.end), left) < labelPx);
+                const blockedRight =
+                  left + width + (labelPx / w) * 100 > 100 ||
+                  l.segments.some((o) => o !== s && o.start >= s.end - 1 && room(left + width, pct(o.start)) < labelPx);
+                const placeLeft = left + width > 72 ? !blockedLeft || blockedRight : blockedRight && !blockedLeft;
+                const crowded = !inside && blockedLeft && blockedRight;
                 return (
                   <motion.div
                     key={s.key}
@@ -197,7 +205,7 @@ export function Timeline({ d, now, live }: { d: Derived; now: number; live: bool
                       className={cn(
                         "flex items-center gap-1.5 px-2",
                         // outside labels go right of the bar, or left of it near the right edge of the track
-                        !inside && (left + width > 72 ? "absolute right-full mr-1 text-foreground" : "absolute left-full ml-1 text-foreground"),
+                        !inside && (placeLeft ? "absolute right-full mr-1 text-foreground" : "absolute left-full ml-1 text-foreground"),
                       )}
                     >
                       {s.attempt > 1 && (
@@ -243,7 +251,8 @@ export function Timeline({ d, now, live }: { d: Derived; now: number; live: bool
                       <div
                         className={cn(
                           "absolute z-10 flex items-center gap-1.5 rounded-md whitespace-nowrap bg-ok px-2 py-1 text-[0.75rem] font-bold tracking-wide text-emerald-950 shadow-lg",
-                          pct(c.restartAt) > 80 ? "bottom-1 -translate-x-full" : "top-0",
+                          // bottom of the track: never collides with the CRASH chip at the top
+                          pct(c.restartAt) > 80 ? "bottom-1 -translate-x-full" : "bottom-1",
                         )}
                         style={{ left: `calc(${pct(c.restartAt)}% ${pct(c.restartAt) > 80 ? "-" : "+"} 4px)` }}
                       >

@@ -25,9 +25,15 @@ function gravity(kx: number, ky: number) {
   force.initialize = (ns: N[]) => (nodes = ns);
   return force;
 }
-const linkColor = (l: LinkObject<N, L>) => ((l as L).ring ? "rgba(232,121,249,0.85)" : "rgba(148,163,184,0.28)");
-const linkWidth = (l: LinkObject<N, L>) => ((l as L).ring ? 2 : 1);
-const particles = (l: LinkObject<N, L>) => ((l as L).ring ? 2 : 0);
+const linkColor = (l: LinkObject<N, L>) =>
+  (l as L).same ? "rgba(248,250,252,0.85)" : (l as L).ring ? "rgba(232,121,249,0.85)" : "rgba(148,163,184,0.28)";
+const linkWidth = (l: LinkObject<N, L>) => ((l as L).same ? 1.8 : (l as L).ring ? 2 : 1);
+const linkDash = (l: LinkObject<N, L>) => ((l as L).same ? [4, 3] : null);
+const particles = (l: LinkObject<N, L>) => ((l as L).ring && !(l as L).same ? 2 : 0);
+const sameAsMode = (l: LinkObject<N, L>) => ((l as L).same ? "after" : undefined);
+// Evidence sits in a tight halo around its claim so the ring keeps the room; SAME_AS variants sit together.
+const linkDistance = (l: L) => (l.same ? 26 : l.type === "ABOUT" || l.type === "BASED_ON" ? 24 : 58);
+const charge = (n: N) => (n.label === "Evidence" ? -40 : -320);
 const particleColor = () => RING;
 const nodeLabel = (n: NodeObject<N>) => `${n.label}: ${n.caption}`;
 const pointerArea = (n: NodeObject<N>, color: string, ctx: CanvasRenderingContext2D) => {
@@ -44,8 +50,8 @@ function GraphCanvas({ data, w, h, font }: { data: { nodes: N[]; links: L[] }; w
   useEffect(() => {
     const fg = fgRef.current;
     if (!fg) return;
-    (fg.d3Force("charge") as unknown as { strength: (n: number) => void } | undefined)?.strength(-320);
-    (fg.d3Force("link") as unknown as { distance: (n: number) => void } | undefined)?.distance(58);
+    (fg.d3Force("charge") as unknown as { strength: (f: (n: N) => number) => void } | undefined)?.strength(charge);
+    (fg.d3Force("link") as unknown as { distance: (f: (l: L) => number) => void } | undefined)?.distance(linkDistance);
     fg.d3Force("gravity", gravity(0.06, 0.16) as never);
     setReady(true);
   }, []);
@@ -57,6 +63,26 @@ function GraphCanvas({ data, w, h, font }: { data: { nodes: N[]; links: L[] }; w
   }, [data, ready]);
 
   const onEngineStop = useCallback(() => fgRef.current && fit(fgRef.current), []);
+  const sameAsLabel = useCallback(
+    (l: LinkObject<N, L>, ctx: CanvasRenderingContext2D, scale: number) => {
+      const a = l.source as N;
+      const b = l.target as N;
+      if (a.x == null || b.x == null) return;
+      ctx.save();
+      ctx.font = `600 ${Math.max(11 / scale, 2)}px ${font}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(7,9,12,0.8)";
+      const x = (a.x + b.x) / 2;
+      const y = ((a.y ?? 0) + (b.y ?? 0)) / 2;
+      const w = ctx.measureText("same as").width + 4 / scale;
+      ctx.fillRect(x - w / 2, y - 6 / scale, w, 12 / scale);
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillText("same as", x, y);
+      ctx.restore();
+    },
+    [font],
+  );
   const paint = useCallback(
     (n: NodeObject<N>, ctx: CanvasRenderingContext2D, scale: number) => {
       // Never smaller than ~7px on screen, however far the fit zooms out.
@@ -64,6 +90,19 @@ function GraphCanvas({ data, w, h, font }: { data: { nodes: N[]; links: L[] }; w
       const x = n.x ?? 0;
       const y = n.y ?? 0;
       ctx.save();
+      // Ring growth: nodes that just joined the ring (identity resolution) pulse for a few seconds.
+      if (n.litAt === -1) n.litAt = performance.now();
+      const age = n.litAt == null ? Infinity : performance.now() - n.litAt;
+      if (age < 3500) {
+        for (const k of [0, 0.5]) {
+          const p = ((age / 1400 + k) % 1 + 1) % 1;
+          ctx.beginPath();
+          ctx.arc(x, y, r + (6 + 26 * p) / scale, 0, 2 * Math.PI);
+          ctx.strokeStyle = `rgba(232,121,249,${0.9 * (1 - p)})`;
+          ctx.lineWidth = 2.5 / scale;
+          ctx.stroke();
+        }
+      }
       if (n.ring) {
         ctx.shadowColor = RING;
         ctx.shadowBlur = 18;
@@ -107,8 +146,12 @@ function GraphCanvas({ data, w, h, font }: { data: { nodes: N[]; links: L[] }; w
       cooldownTicks={120}
       d3VelocityDecay={0.32}
       onEngineStop={onEngineStop}
+      autoPauseRedraw={false}
       linkColor={linkColor}
       linkWidth={linkWidth}
+      linkLineDash={linkDash}
+      linkCanvasObjectMode={sameAsMode}
+      linkCanvasObject={sameAsLabel}
       linkDirectionalParticles={particles}
       linkDirectionalParticleWidth={2.5}
       linkDirectionalParticleColor={particleColor}

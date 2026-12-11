@@ -2,7 +2,7 @@
 // Diagrid history does not record retries (verified), so "replayed vs re-executed" comes from
 // StepAttempt rows in Relate: a replayed step never runs, so it writes no new attempt after a crash.
 import { STEPS } from "./types.ts";
-import type { Attempt, ChaosEvent, DiagridState, LedgerEntry, WorkerState } from "./types.ts";
+import type { Attempt, ChaosEvent, DiagridState, LedgerEntry, NasikoRun, WorkerState } from "./types.ts";
 
 export type SegKind =
   | "done" // completed normally
@@ -49,29 +49,36 @@ export type Lane = {
 };
 
 export type Totals = {
+  source: "nasiko" | "relate"; // where token/turn figures come from (Nasiko when it is reachable)
   tokens: number;
+  usd: number | null;
   calls: number;
   before: { tokens: number; calls: number; wallMs: number };
   after: { tokens: number; calls: number; wallMs: number };
-  savedTokens: number; // tokens a restart-from-scratch would have spent again
-  savedCalls: number;
-  wastedTokens: number; // tokens spent on work that was already done
+  savedTokens: number; // finished agent work the ledger let a re-executed step reuse instead of redo
+  savedUsd: number | null;
+  savedSteps: string[];
+  replayTokens: number; // finished steps Diagrid replayed from history (true in both modes)
   replayedSteps: number;
+  wastedTokens: number; // agent turns whose result was thrown away because the step ran again
+  wastedUsd: number | null;
   ledgerHits: number;
+  investigateTurns: number;
   wallMs: number;
   downMs: number;
 };
 
 export type Witness = {
   step: string;
-  diagrid: "completed" | "in-flight" | "pending" | "unknown";
   nasikoTurns: number;
   nasikoTokens: number;
+  nasikoUsd: number | null;
   relateAttempts: number;
   relateOk: boolean;
   ledgerHit: boolean;
   ledgerStatus: string | null;
-  mismatch: string | null;
+  mismatch: string | null; // the step's agent work was paid for more than once
+  proof: boolean; // several attempts in Relate, exactly one turn in Nasiko: durable resume reused the work
 };
 
 export type Derived = {
@@ -146,11 +153,13 @@ export function derive(input: {
   worker: WorkerState | null;
   diagrid: DiagridState | null;
   ledger: LedgerEntry[];
+  nasiko?: NasikoRun | null;
   wf: string;
   runStartedAt: number | null;
   now: number;
 }): Derived {
   const { attempts, chaos, worker, diagrid, ledger, wf, now } = input;
+  const nasiko = input.nasiko?.available ? input.nasiko : null;
   const sorted = [...attempts].sort((a, b) => a.startedAt - b.startedAt);
   const t0 = input.runStartedAt ?? sorted[0]?.startedAt ?? now;
 
@@ -292,81 +301,97 @@ export function derive(input: {
   }
   if (cursor < tEnd) worker_.push({ start: cursor, end: tEnd, alive: true, pid });
 
-  // Totals.
+  // Totals. Token/turn/$ figures come from Nasiko's own per-turn record when it is reachable: it is the only
+  // witness that saw agent turns whose worker died before ending its StepAttempt. Relate attempts are the fallback.
   const firstCrash = crashes[0]?.at ?? Infinity;
-  const calls = (xs: Attempt[]) => xs.filter((a) => tok(a) > 0).length;
-  const sum = (xs: Attempt[]) => xs.reduce((n, a) => n + tok(a), 0);
-  const before = sorted.filter((a) => a.startedAt < firstCrash);
-  const after = sorted.filter((a) => a.startedAt >= firstCrash);
-  let savedLedger = 0;
-  let ledgerCalls = 0;
-  for (const a of sorted.filter((x) => x.ledgerHit)) {
-    const entry = ledger.find((l) => l.key === `${wf}:${a.step}`);
-    let t = 0;
-    try {
-      const r = entry?.resultJson ? JSON.parse(entry.resultJson) : null;
-      t = Number(r?.tokens ?? (r?.tokensIn ?? 0) + (r?.tokensOut ?? 0)) || 0;
-    } catch {
-      /* resultJson is free-form; no token info */
+  type Turn = { step: string; tokens: number; costUsd: number | null; calls: number; at: number };
+  const turnsAll: Turn[] = nasiko
+    ? nasiko.turns.map((t) => ({ step: t.step, tokens: t.tokens, costUsd: t.costUsd, calls: t.calls || 1, at: t.turnStart }))
+    : sorted.filter((a) => tok(a) > 0).map((a) => ({ step: a.step, tokens: tok(a), costUsd: null, calls: 1, at: a.startedAt }));
+  const sumT = (xs: Turn[]) => xs.reduce((n, t) => n + t.tokens, 0);
+  const sumUsd = (xs: Turn[]) => (nasiko ? xs.reduce((n, t) => n + (t.costUsd ?? 0), 0) : null);
+  const callsT = (xs: Turn[]) => xs.reduce((n, t) => n + t.calls, 0);
+  const stepTurns = (step: string) => turnsAll.filter((t) => t.step === step).sort((a, b) => a.at - b.at);
+
+  // Ledger reuse: a re-executed step answered by the ledger did not redo the agent turn that already finished.
+  const savedSteps = [...new Set(sorted.filter((x) => x.ledgerHit).map((a) => a.step))];
+  let savedTokens = 0;
+  let savedUsd: number | null = nasiko ? 0 : null;
+  for (const step of savedSteps) {
+    let t = sumT(stepTurns(step));
+    if (!t) {
+      // No Nasiko: fall back to what the ledger result or an earlier attempt recorded.
+      try {
+        const raw = ledger.find((l) => l.key === `${wf}:${step}`)?.resultJson;
+        const r = raw ? JSON.parse(raw) : null;
+        t = Number(r?.tokens ?? (r?.tokensIn ?? 0) + (r?.tokensOut ?? 0)) || 0;
+      } catch {
+        /* resultJson is free-form; no token info */
+      }
     }
-    if (!t) t = sorted.filter((b) => b.step === a.step && b.startedAt < a.startedAt).reduce((n, b) => n + tok(b), 0);
-    savedLedger += t;
-    if (t > 0) ledgerCalls++;
+    savedTokens += t;
+    if (savedUsd != null) savedUsd += sumUsd(stepTurns(step)) ?? 0;
   }
-  const savedReplay = [...savedByStep.values()].reduce((n, t) => n + t, 0);
+  // Wasted: every turn of a step except the last one was paid for and thrown away (naive at-least-once).
+  const wasted = STEPS.flatMap((s) => stepTurns(s).slice(0, -1));
+  const replayed = [...savedByStep.keys()].map((k) => k.split(":")[1]);
   const downMs = crashes.reduce((n, c) => n + ((c.restartAt ?? (finished ? c.at : now)) - c.at), 0);
   const totals: Totals = {
-    tokens: sum(sorted),
-    calls: calls(sorted),
-    before: { tokens: sum(before), calls: calls(before), wallMs: Math.max(0, Math.min(firstCrash, tEnd) - t0) },
+    source: nasiko ? "nasiko" : "relate",
+    tokens: sumT(turnsAll),
+    usd: sumUsd(turnsAll),
+    calls: callsT(turnsAll),
+    before: {
+      tokens: sumT(turnsAll.filter((t) => t.at < firstCrash)),
+      calls: callsT(turnsAll.filter((t) => t.at < firstCrash)),
+      wallMs: Math.max(0, Math.min(firstCrash, tEnd) - t0),
+    },
     after: {
-      tokens: sum(after),
-      calls: calls(after),
+      tokens: sumT(turnsAll.filter((t) => t.at >= firstCrash)),
+      calls: callsT(turnsAll.filter((t) => t.at >= firstCrash)),
       wallMs: crashes.length ? Math.max(0, tEnd - (crashes[crashes.length - 1].restartAt ?? tEnd)) : 0,
     },
-    savedTokens: savedReplay + savedLedger,
-    savedCalls: [...savedByStep.values()].filter((t) => t > 0).length + ledgerCalls,
-    wastedTokens: segments.filter((s) => s.kind === "duplicate").reduce((n, s) => n + s.tokens, 0),
-    replayedSteps: savedByStep.size,
+    savedTokens,
+    savedUsd,
+    savedSteps,
+    replayTokens: replayed.reduce((n, s) => n + (sumT(stepTurns(s)) || 0), 0),
+    replayedSteps: replayed.length,
+    wastedTokens: sumT(wasted),
+    wastedUsd: sumUsd(wasted),
     ledgerHits: sorted.filter((a) => a.ledgerHit).length,
+    investigateTurns: stepTurns("investigate").length,
     wallMs: tEnd - t0,
     downMs,
   };
 
-  // Three witnesses per step. The orchestrator does not expose Diagrid's current step yet, so fall back to the
-  // step after the last one Relate saw finish (shortcut: ask the orchestrator for custom status when it has it).
+  // Per-step receipt: Relate attempts next to Nasiko turns. Diagrid's per-step history is not exposed by the
+  // orchestrator, so the UI shows Diagrid's run status plus a link to its console instead of guessing per step.
+  const witnesses: Witness[] = STEPS.map((step) => {
+    const atts = sorted.filter((a) => a.step === step);
+    const ts = stepTurns(step);
+    const entry = ledger.find((l) => l.key === `${wf}:${step}`) ?? null;
+    const ledgerHit = atts.some((a) => a.ledgerHit);
+    return {
+      step,
+      nasikoTurns: ts.length,
+      nasikoTokens: sumT(ts),
+      nasikoUsd: sumUsd(ts),
+      relateAttempts: atts.length,
+      relateOk: atts.some(isOk),
+      ledgerHit,
+      ledgerStatus: entry?.status ?? null,
+      mismatch: ts.length > 1 ? `paid ${ts.length}× for 1 step` : null,
+      proof: atts.length > 1 && ts.length === 1 && ledgerHit,
+    };
+  });
+
+  // The orchestrator does not expose Diagrid's current step, so infer it from Relate for the "you are here" dot.
   const lastOkIdx = Math.max(-1, ...sorted.filter(isOk).map((a) => STEPS.indexOf(a.step as (typeof STEPS)[number])));
   const curIdx = diagrid?.currentStep
     ? STEPS.indexOf(diagrid.currentStep as (typeof STEPS)[number])
     : segments.some((s) => s.kind === "waiting" && s.live)
       ? STEPS.indexOf("adjuster_gate")
       : Math.min(lastOkIdx + 1, STEPS.length - 1);
-  const witnesses: Witness[] = STEPS.map((step, i) => {
-    const atts = sorted.filter((a) => a.step === step);
-    const turns = atts.filter((a) => tok(a) > 0);
-    const entry = ledger.find((l) => l.key === `${wf}:${step}`) ?? null;
-    let dg: Witness["diagrid"] = "unknown";
-    if (diagrid) {
-      if (/complet/i.test(diagrid.status) || (curIdx >= 0 && i < curIdx)) dg = "completed";
-      else if (i === curIdx) dg = "in-flight";
-      else dg = "pending";
-    }
-    const relateOk = atts.some(isOk);
-    let mismatch: string | null = null;
-    if (turns.length > 1) mismatch = `paid ${turns.length}× for 1 step`;
-    else if (dg === "completed" && !relateOk && atts.length > 0) mismatch = "no finished attempt";
-    return {
-      step,
-      diagrid: dg,
-      nasikoTurns: turns.length,
-      nasikoTokens: turns.reduce((n, a) => n + tok(a), 0),
-      relateAttempts: atts.length,
-      relateOk,
-      ledgerHit: atts.some((a) => a.ledgerHit),
-      ledgerStatus: entry?.status ?? null,
-      mismatch,
-    };
-  });
 
   const running = [...sorted].reverse().find((a) => a.endedAt == null);
   return {

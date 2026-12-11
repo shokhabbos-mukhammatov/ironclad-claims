@@ -46,12 +46,12 @@ async function until(what, fn, timeoutMs, everyMs = 1000) {
 const attempts = async (wf) => (await api("GET", `${GRAPH}/runs/${wf}/timeline`)).attempts ?? [];
 
 function restartWorker() {
-  const logFile = fs.openSync(path.join(OUT, `orchestrator-${stamp}.log`), "a");
-  const child = spawn("powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(ROOT, "orchestrator", "run.ps1")],
-    { detached: true, stdio: ["ignore", logFile, logFile], windowsHide: true });
-  child.unref(); // the worker must outlive this script
-  log("restarting worker, pid of launcher", child.pid);
+  // A detached node child died silently on Windows; Start-Process makes an independent worker that outlives us.
+  const q = (p) => `'${p.replace(/'/g, "''")}'`;
+  const ps = `Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',${q(path.join(ROOT, "orchestrator", "run.ps1"))} `
+    + `-RedirectStandardOutput ${q(path.join(OUT, `orchestrator-${stamp}.log`))} -RedirectStandardError ${q(path.join(OUT, `orchestrator-${stamp}.err.log`))}`;
+  spawn("powershell.exe", ["-NoProfile", "-Command", ps], { stdio: "inherit" });
+  log("restarting worker via Start-Process");
 }
 
 // ---------------------------------------------------------------- preflight

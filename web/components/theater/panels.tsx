@@ -1,79 +1,147 @@
 "use client";
 import { useState } from "react";
 import { motion } from "motion/react";
-import { Check, Gavel, Hourglass, Skull, Timer, X, Zap } from "lucide-react";
+import { ArrowUpRight, Check, Gavel, Hourglass, ShieldCheck, Skull, Timer, X, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { fmtDur, fmtTok, type Derived, type Witness } from "@/lib/derive";
-import type { Decision, DiagridState, Mode, Payout } from "@/lib/types";
+import { fmtDur, fmtTok, type Derived } from "@/lib/derive";
+import type { Decision, DiagridState, Mode, NasikoRun, Payout } from "@/lib/types";
 import { Panel, Pill, money } from "@/components/ui-bits";
 
-// ---------- Three-witness receipt ----------
-const DG: Record<Witness["diagrid"], [string, string]> = {
-  completed: ["completed", "text-ok"],
-  "in-flight": ["in flight", "text-run"],
-  pending: ["—", "text-muted-foreground"],
-  unknown: ["unknown", "text-muted-foreground"],
-};
+export const usd = (n: number | null | undefined) => (n == null ? "—" : `$${n < 1 ? n.toFixed(3) : n.toFixed(2)}`);
 
-export function Receipts({ d, diagrid }: { d: Derived; diagrid: DiagridState | null }) {
-  const stale = diagrid && !diagrid.reachable;
+function LinkOut({ href, children, className }: { href: string; children: React.ReactNode; className?: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className={cn(
+        "inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring",
+        className,
+      )}
+    >
+      {children}
+      <ArrowUpRight className="size-3.5" aria-hidden />
+    </a>
+  );
+}
+
+// ---------- Three-witness receipt ----------
+// Relate (our StepAttempts) and Nasiko (its own per-turn record) side by side, per step. Diagrid's per-step
+// history is not exposed by the orchestrator, so its witness is the run status plus its own console.
+export function Receipts({
+  d,
+  diagrid,
+  diagridHref,
+  nasiko,
+}: {
+  d: Derived;
+  diagrid: DiagridState | null;
+  diagridHref: string;
+  nasiko: NasikoRun | null;
+}) {
   const bad = d.witnesses.filter((w) => w.mismatch).length;
+  const proofs = d.witnesses.filter((w) => w.proof).length;
+  const nasikoOk = !!nasiko?.available;
   return (
     <Panel
       title="Three-witness receipt"
-      meta={bad ? <Pill tone="crash">{bad} mismatch{bad > 1 ? "es" : ""}</Pill> : <Pill tone="ok">all witnesses agree</Pill>}
+      meta={
+        bad ? (
+          <Pill tone="crash">agent work paid twice on {bad} step{bad > 1 ? "s" : ""}</Pill>
+        ) : proofs ? (
+          <Pill tone="ok">re-executed, paid once</Pill>
+        ) : (
+          <Pill tone="muted">no duplicate agent work</Pill>
+        )
+      }
       bodyClassName="p-0"
     >
-      <table className="w-full text-[0.86rem]">
+      <div className="grid grid-cols-1 gap-px border-b border-white/[0.06] bg-white/[0.04] sm:grid-cols-2">
+        <div className="bg-panel px-4 py-2.5">
+          <div className="text-[0.72rem] font-semibold uppercase tracking-[0.1em] text-muted-foreground">Diagrid · run status</div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2">
+            <span className={cn("font-mono text-[1rem] font-semibold", /complet/i.test(diagrid?.status ?? "") ? "text-ok" : "text-foreground")}>
+              {diagrid?.status ?? "orchestrator unreachable"}
+            </span>
+            {diagrid && !diagrid.reachable && <span className="text-[0.78rem] text-red-300">last known · worker down</span>}
+            <LinkOut href={diagridHref} className="ml-auto bg-sky-400/10 text-sky-200 ring-1 ring-sky-300/30">
+              step history in Diagrid console
+            </LinkOut>
+          </div>
+        </div>
+        <div className="bg-panel px-4 py-2.5">
+          <div className="text-[0.72rem] font-semibold uppercase tracking-[0.1em] text-muted-foreground">Nasiko · its own turn record</div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2">
+            <span className="num font-mono text-[1rem] font-semibold">
+              {nasikoOk ? `${nasiko!.totals.turns} turns · ${fmtTok(nasiko!.totals.tokens)} tok · ${usd(nasiko!.totals.costUsd)}` : "unavailable"}
+            </span>
+            {nasiko?.sessionUrl && (
+              <LinkOut href={nasiko.sessionUrl} className="ml-auto bg-violet-400/10 text-violet-200 ring-1 ring-violet-300/30">
+                session
+              </LinkOut>
+            )}
+          </div>
+        </div>
+      </div>
+      <table className="w-full text-[0.86rem] leading-snug">
         <thead>
           <tr className="border-b border-white/[0.06] text-left text-[0.72rem] uppercase tracking-[0.1em] text-muted-foreground">
             <th className="px-4 py-2 font-medium">Step</th>
-            <th className="px-3 py-2 font-medium">
-              Diagrid {stale && <span className="normal-case tracking-normal text-red-300">(last known)</span>}
-            </th>
-            <th className="px-3 py-2 font-medium">Nasiko</th>
-            <th className="px-3 py-2 font-medium">Relate</th>
-            <th className="px-3 py-2 text-right font-medium">Verdict</th>
+            <th className="px-3 py-2 font-medium">Relate · attempts</th>
+            <th className="px-3 py-2 font-medium">Nasiko · agent turns</th>
+            <th className="px-4 py-2 text-right font-medium">Verdict</th>
           </tr>
         </thead>
         <tbody>
           {d.witnesses.map((w) => {
-            const [dgText, dgCls] = DG[w.diagrid];
+            const lane = d.lanes.find((l) => l.step === w.step)!;
+            const killed = lane.segments.filter((s) => s.kind === "interrupted").length;
+            const replayed = lane.segments.some((s) => s.kind === "replayed");
             return (
-              <tr key={w.step} className={cn("border-b border-white/[0.04] whitespace-nowrap last:border-0", w.mismatch && "bg-crash/10")}>
-                <td className="px-4 py-2 font-mono text-[0.85rem]">{w.step}</td>
-                <td className={cn("px-3 py-2", dgCls, stale && "opacity-70")}>{dgText}</td>
-                <td className="num px-3 py-2">
-                  {w.nasikoTurns ? (
-                    <span className={cn(w.nasikoTurns > 1 && "font-semibold text-red-300")}>
-                      {w.nasikoTurns} turn{w.nasikoTurns > 1 && "s"} · {fmtTok(w.nasikoTokens)} tok
-                    </span>
-                  ) : (
-                    <span className="text-muted-foreground">{w.relateAttempts ? "no LLM" : "—"}</span>
-                  )}
-                </td>
-                <td className="num px-3 py-2">
+              <tr
+                key={w.step}
+                className={cn(
+                  "border-b border-white/[0.04] last:border-0",
+                  w.mismatch && "bg-crash/12",
+                  w.proof && "bg-ok/10 shadow-[inset_3px_0_0_0_var(--color-ok)]",
+                )}
+              >
+                <td className="px-4 py-2 align-top font-mono text-[0.86rem] whitespace-nowrap">{w.step}</td>
+                <td className="num px-3 py-2 align-top">
                   {w.relateAttempts ? (
-                    <span>
+                    <span className={cn(w.proof && "font-semibold")}>
                       {w.relateAttempts} attempt{w.relateAttempts > 1 && "s"}
-                      {w.ledgerHit && <span className="ml-1.5 text-ledger">· ledger hit</span>}
+                      {killed > 0 && <span className="text-red-300"> · {killed} killed</span>}
+                      {w.ledgerHit && <span className="text-ledger"> · ledger hit</span>}
+                      {replayed && <span className="text-slate-400"> · replayed</span>}
                     </span>
                   ) : (
                     <span className="text-muted-foreground">—</span>
                   )}
                 </td>
-                <td className="px-3 py-2 text-right">
-                  {w.mismatch ? (
-                    <span
-                      className="inline-flex items-center gap-1 font-medium whitespace-nowrap text-red-300"
-                      title={w.nasikoTurns > 1 ? `Nasiko saw ${w.nasikoTurns} LLM turns; Diagrid completed the step once` : "Diagrid completed it, Relate has no finished attempt"}
-                    >
-                      <X className="size-4" aria-hidden />
-                      {w.mismatch}
+                <td className="num px-3 py-2 align-top">
+                  {w.nasikoTurns ? (
+                    <span className={cn(w.nasikoTurns > 1 && "font-semibold text-red-300", w.proof && "font-semibold text-ok")}>
+                      {w.nasikoTurns} turn{w.nasikoTurns > 1 && "s"} · {fmtTok(w.nasikoTokens)} tok
+                      {w.nasikoUsd != null && <span className="text-muted-foreground"> · {usd(w.nasikoUsd)}</span>}
                     </span>
-                  ) : w.relateAttempts || w.diagrid === "completed" ? (
-                    <Check className="ml-auto size-4 text-ok" aria-label="witnesses agree" />
+                  ) : (
+                    <span className="text-muted-foreground">{w.relateAttempts ? "no LLM" : "—"}</span>
+                  )}
+                </td>
+                <td className="px-4 py-2 text-right align-top whitespace-nowrap">
+                  {w.mismatch ? (
+                    <span className="inline-flex items-center gap-1 font-semibold text-red-300" title="Nasiko recorded more than one agent turn for this step">
+                      <X className="size-4" aria-hidden /> {w.mismatch}
+                    </span>
+                  ) : w.proof ? (
+                    <span className="inline-flex items-center gap-1 font-semibold text-ok" title="Two attempts in Relate, one turn in Nasiko: the ledger reused the finished work">
+                      <ShieldCheck className="size-4" aria-hidden /> work done once
+                    </span>
+                  ) : w.relateOk ? (
+                    <Check className="ml-auto size-4 text-ok" aria-label="ok" />
                   ) : (
                     <span className="text-muted-foreground">·</span>
                   )}
@@ -84,6 +152,93 @@ export function Receipts({ d, diagrid }: { d: Derived; diagrid: DiagridState | n
         </tbody>
       </table>
     </Panel>
+  );
+}
+
+// ---------- Headline: tokens saved (durable) / wasted (naive) ----------
+export function SavingsHero({ d, base, baseRecorded, mode }: { d: Derived; base: Derived | null; baseRecorded: boolean; mode: Mode }) {
+  const t = d.totals;
+  const durable = mode === "durable";
+  const tokens = durable ? t.savedTokens : t.wastedTokens;
+  const dollars = durable ? t.savedUsd : t.wastedUsd;
+  const otherLabel = durable ? "without ledger" : "durable";
+  return (
+    <section
+      className={cn(
+        "rounded-xl border p-4",
+        durable ? "border-ok/35 bg-gradient-to-br from-ok/[0.14] to-ok/[0.02]" : "border-dup/40 bg-gradient-to-br from-dup/[0.14] to-dup/[0.02]",
+      )}
+      aria-label={durable ? "Tokens saved by durable resume" : "Tokens wasted without the ledger"}
+    >
+      <div className="text-[0.75rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+        {durable ? "Tokens saved by durable resume" : "Tokens wasted · no ledger (plain at-least-once)"}
+      </div>
+      <div className="mt-1 flex flex-wrap items-baseline gap-x-4">
+        <motion.span
+          key={tokens}
+          initial={{ opacity: 0.4, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          className={cn("num text-[3.6rem] leading-none font-bold tracking-tight", durable ? "text-ok" : "text-dup")}
+        >
+          {tokens.toLocaleString("en-US")}
+        </motion.span>
+        {dollars != null && <span className={cn("num text-[1.8rem] font-semibold", durable ? "text-emerald-200" : "text-orange-200")}>{usd(dollars)}</span>}
+      </div>
+      <p className="mt-2 text-[0.9rem] leading-snug text-slate-300">
+        {durable
+          ? t.savedSteps.length
+            ? `The ${t.savedSteps.join(", ")} agent turn finished while the worker was dead; the re-executed step reused it from the Relate ledger instead of paying again.`
+            : "Nothing reused yet: no step has been re-executed through the ledger."
+          : t.wastedTokens
+            ? "The interrupted step's first agent turn finished anyway; without the ledger its result was thrown away and paid for again."
+            : "No step has run its agent twice yet."}
+      </p>
+      {base && (
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Compare label="investigation turns" mine={t.investigateTurns} other={base.totals.investigateTurns} otherLabel={otherLabel} durable={durable} />
+          <Compare
+            label={t.usd != null ? "total cost" : "total tokens"}
+            mine={t.usd ?? t.tokens}
+            other={base.totals.usd ?? base.totals.tokens}
+            otherLabel={otherLabel}
+            durable={durable}
+            fmt={t.usd != null ? usd : fmtTok}
+          />
+        </div>
+      )}
+      <div className="mt-2 text-[0.75rem] text-muted-foreground">
+        {t.source === "nasiko" ? "Measured by Nasiko" : "From Relate attempts (Nasiko unavailable)"}
+        {base && ` · compared with ${baseRecorded ? "a recorded" : "the real"} ${otherLabel} run`}
+      </div>
+    </section>
+  );
+}
+
+function Compare({
+  label,
+  mine,
+  other,
+  otherLabel,
+  durable,
+  fmt = (n: number) => String(n),
+}: {
+  label: string;
+  mine: number;
+  other: number;
+  otherLabel: string;
+  durable: boolean;
+  fmt?: (n: number) => string;
+}) {
+  return (
+    <div className="rounded-lg bg-black/25 px-3 py-2">
+      <div className="text-[0.72rem] uppercase tracking-[0.1em] text-muted-foreground">{label}</div>
+      <div className="num mt-0.5 flex flex-wrap items-baseline gap-x-2 text-[1.35rem] leading-tight font-bold">
+        <span className={durable ? "text-ok" : "text-dup"}>{fmt(mine)}</span>
+        <span className="text-[0.95rem] font-medium text-muted-foreground">vs</span>
+        <span className="text-slate-300">{fmt(other)}</span>
+      </div>
+      <div className="text-[0.72rem] text-muted-foreground">this run vs {otherLabel}</div>
+    </div>
   );
 }
 
@@ -104,96 +259,51 @@ export function CostLedger({
   const t = d.totals;
   const crashed = d.crashes.length > 0;
   const durable = mode === "durable";
-  const headline = durable ? t.savedTokens : t.wastedTokens;
   const max = Math.max(t.tokens, base?.totals.tokens ?? 0, 1);
-  const cols: { name: string; tokens: number; calls: number; wall: number; tone?: string }[] = [
-    { name: crashed ? "Before crash" : "So far", tokens: t.before.tokens, calls: t.before.calls, wall: t.before.wallMs },
-    ...(crashed ? [{ name: "After restart", tokens: t.after.tokens, calls: t.after.calls, wall: t.after.wallMs }] : []),
-    ...(base
-      ? [
-          {
-            name: `${durable ? "Naive" : "Durable"} baseline`,
-            tokens: base.totals.tokens,
-            calls: base.totals.calls,
-            wall: base.totals.wallMs,
-            tone: "text-muted-foreground",
-          },
-        ]
-      : []),
+  const otherName = `${durable ? "No-ledger" : "Durable"} run`;
+  const cols: { name: string; tokens: number; usd: number | null; calls: number; wall: number; tone?: string }[] = [
+    { name: crashed ? "Before crash" : "So far", tokens: t.before.tokens, usd: null, calls: t.before.calls, wall: t.before.wallMs },
+    ...(crashed ? [{ name: "After restart", tokens: t.after.tokens, usd: null, calls: t.after.calls, wall: t.after.wallMs }] : []),
+    { name: "This run", tokens: t.tokens, usd: t.usd, calls: t.calls, wall: t.wallMs },
+    ...(base ? [{ name: otherName, tokens: base.totals.tokens, usd: base.totals.usd, calls: base.totals.calls, wall: base.totals.wallMs, tone: "text-muted-foreground" }] : []),
   ];
   return (
-    <Panel title="Cost ledger" meta={<span className="text-[0.75rem] text-muted-foreground">tokens from Nasiko · per StepAttempt</span>}>
-      <div className="flex items-end justify-between gap-4">
-        <div>
-          <div className={cn("num text-[2.6rem] leading-none font-semibold tracking-tight", durable ? "text-ok" : "text-dup")}>
-            {headline.toLocaleString("en-US")}
-          </div>
-          <div className="mt-1.5 text-[0.9rem] text-slate-300">
-            {durable ? "tokens saved by durable resume" : "tokens wasted re-running finished steps"}
-          </div>
-        </div>
-        <div className="text-right text-[0.8rem] leading-relaxed text-muted-foreground">
-          {durable ? (
-            <>
-              <div>{t.replayedSteps} steps replayed · 0 tok</div>
-              <div>{t.ledgerHits} ledger hit{t.ledgerHits === 1 ? "" : "s"}</div>
-              <div>{t.savedCalls} LLM calls not repeated</div>
-            </>
-          ) : (
-            <div>no history: restarted from step 1</div>
-          )}
-        </div>
+    <Panel title="Cost ledger" meta={<span className="text-[0.75rem] text-muted-foreground">{t.source === "nasiko" ? "Nasiko turns" : "Relate attempts"}</span>}>
+      <div className="space-y-2">
+        <Bar label="This run" value={t.tokens} max={max} cls={durable ? "bg-ok" : "bg-dup"} extra={t.usd} />
+        {base && <Bar label={`${otherName}${baseRecorded ? " (rec.)" : ""}`} value={base.totals.tokens} max={max} cls="bg-slate-500" extra={base.totals.usd} />}
       </div>
-
-      {/* durable vs baseline bars */}
-      <div className="mt-4 space-y-2">
-        <Bar label="This run" value={t.tokens} max={max} cls={durable ? "bg-ok" : "bg-dup"} />
-        {base && <Bar label={`${durable ? "Naive" : "Durable"}${baseRecorded ? " (recorded)" : ""}`} value={base.totals.tokens} max={max} cls="bg-slate-500" />}
-      </div>
-
-      <table className="num mt-4 w-full text-[0.85rem]">
+      <table className="num mt-3 w-full text-[0.85rem]">
         <thead>
-          <tr className="text-left text-[0.72rem] uppercase tracking-[0.1em] text-muted-foreground">
+          <tr className="text-left text-[0.7rem] uppercase tracking-[0.08em] text-muted-foreground">
             <th className="py-1 font-medium" />
             {cols.map((c) => (
-              <th key={c.name} className="py-1 text-right font-medium">
+              <th key={c.name} className="py-1 pl-2 text-right font-medium">
                 {c.name}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          <tr className="border-t border-white/[0.06]">
-            <td className="py-1.5 text-muted-foreground">Tokens</td>
-            {cols.map((c) => (
-              <td key={c.name} className={cn("py-1.5 text-right", c.tone)}>
-                {c.tokens.toLocaleString("en-US")}
-              </td>
-            ))}
-          </tr>
-          <tr className="border-t border-white/[0.06]">
-            <td className="py-1.5 text-muted-foreground">LLM calls</td>
-            {cols.map((c) => (
-              <td key={c.name} className={cn("py-1.5 text-right", c.tone)}>
-                {c.calls}
-              </td>
-            ))}
-          </tr>
-          <tr className="border-t border-white/[0.06]">
-            <td className="py-1.5 text-muted-foreground">Wall time</td>
-            {cols.map((c) => (
-              <td key={c.name} className={cn("py-1.5 text-right", c.tone)}>
-                {fmtDur(c.wall)}
-              </td>
-            ))}
-          </tr>
+          <Row label="Tokens" cols={cols} get={(c) => c.tokens.toLocaleString("en-US")} />
+          {t.usd != null && <Row label="Cost" cols={cols} get={(c) => (c.usd == null ? "" : usd(c.usd))} />}
+          <Row label="LLM turns" cols={cols} get={(c) => String(c.calls)} />
+          <Row label="Wall time" cols={cols} get={(c) => fmtDur(c.wall)} />
         </tbody>
       </table>
-      {crashed && <div className="mt-1 text-[0.78rem] text-muted-foreground">worker down for {fmtDur(t.downMs)} in total</div>}
+      <div className="mt-1.5 text-[0.78rem] leading-snug text-muted-foreground">
+        {crashed && <>Worker down {fmtDur(t.downMs)}. </>}
+        {t.replayedSteps > 0 && (
+          <>
+            Diagrid replayed {t.replayedSteps} finished step{t.replayedSteps > 1 ? "s" : ""} from history · 0 tokens spent
+            {t.replayTokens > 0 && ` (their ${fmtTok(t.replayTokens)} tokens were paid once, before the crash)`}.
+          </>
+        )}
+      </div>
 
       <div
         className={cn(
-          "mt-3 flex items-center justify-between rounded-lg border px-3 py-2 text-[0.85rem]",
+          "mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[0.85rem]",
           !payout ? "border-white/10 text-muted-foreground" : payout.duplicateAttempts && !durable ? "border-crash/40 bg-crash/10" : "border-ok/30 bg-ok/[0.07]",
         )}
       >
@@ -205,26 +315,42 @@ export function CostLedger({
             </span>
             <span className={cn(payout.duplicateAttempts ? (durable ? "text-ok" : "text-red-300") : "text-muted-foreground")}>
               {payout.duplicateAttempts
-                ? `${payout.duplicateAttempts} duplicate payout attempt${payout.duplicateAttempts > 1 ? "s" : ""} ${durable ? "blocked" : "— double spend"}`
+                ? `${payout.duplicateAttempts} duplicate payout attempt${payout.duplicateAttempts > 1 ? "s" : ""} blocked by MERGE`
                 : "0 duplicate attempts"}
             </span>
           </>
         ) : (
-          <span>No payout yet · Payout is a MERGE, so it can only happen once</span>
+          <span>No payout · a Payout is a MERGE, so it can only ever happen once</span>
         )}
       </div>
     </Panel>
   );
 }
 
-function Bar({ label, value, max, cls }: { label: string; value: number; max: number; cls: string }) {
+function Row<C extends { name: string; tone?: string }>({ label, cols, get }: { label: string; cols: C[]; get: (c: C) => string }) {
   return (
-    <div className="flex items-center gap-3 text-[0.8rem]">
-      <span className="w-32 shrink-0 text-muted-foreground">{label}</span>
+    <tr className="border-t border-white/[0.06]">
+      <td className="py-1.5 text-muted-foreground">{label}</td>
+      {cols.map((c) => (
+        <td key={c.name} className={cn("py-1.5 pl-2 text-right", c.tone, c.name === "This run" && "font-semibold")}>
+          {get(c)}
+        </td>
+      ))}
+    </tr>
+  );
+}
+
+function Bar({ label, value, max, cls, extra }: { label: string; value: number; max: number; cls: string; extra: number | null }) {
+  return (
+    <div className="flex items-center gap-3 text-[0.82rem]">
+      <span className="w-32 shrink-0 truncate text-muted-foreground">{label}</span>
       <div className="h-3 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
         <motion.div className={cn("h-full rounded-full", cls)} animate={{ width: `${(value / max) * 100}%` }} transition={{ duration: 0.4 }} />
       </div>
-      <span className="num w-16 shrink-0 text-right font-medium">{fmtTok(value)}</span>
+      <span className="num w-28 shrink-0 text-right font-medium">
+        {fmtTok(value)}
+        {extra != null && <span className="text-muted-foreground"> · {usd(extra)}</span>}
+      </span>
     </div>
   );
 }
@@ -348,9 +474,6 @@ export function ChaosPanel({
   onKillDuring: (step: string) => Promise<void>;
   onRateLimit: () => Promise<void>;
 }) {
-  const steps = d.lanes.map((l) => l.step);
-  const cur = d.currentStep ? steps.indexOf(d.currentStep) : -1;
-  const next = steps[Math.min(cur + 1, steps.length - 1)] ?? "settle";
   const off = !workerAlive || d.finished;
   return (
     <Panel title="Chaos" meta={<span className="text-[0.75rem] text-muted-foreground">real os._exit on the worker</span>}>
@@ -365,8 +488,15 @@ export function ChaosPanel({
           <Skull className="size-5" /> Kill worker now
         </Button>
         <div className="grid grid-cols-2 gap-2">
-          <Button variant="outline" size="lg" disabled={off} onClick={() => onKillDuring(next)} className="h-10" aria-label={`Kill the worker during step ${next}`}>
-            <Skull className="size-4 text-red-300" /> Kill during <span className="font-mono">{next}</span>
+          <Button
+            variant="outline"
+            size="lg"
+            disabled={off}
+            onClick={() => onKillDuring("investigate")}
+            className="h-10"
+            aria-label="Kill the worker during the investigation step"
+          >
+            <Skull className="size-4 text-red-300" /> Kill during investigation
           </Button>
           <Button variant="outline" size="lg" disabled={off} onClick={onRateLimit} className="h-10" aria-label="Inject two 429 rate limit errors">
             <Zap className="size-4 text-run" /> Inject 429 ×2
