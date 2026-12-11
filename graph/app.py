@@ -848,6 +848,64 @@ async def timeline(wf: str):
     return await db(_timeline, wf)
 
 
+# ---------------------------------------------------------------- Nasiko witness
+# Nasiko's own per-turn record of a run (tokens, cost, LLM calls), independent of our attempt records.
+# It is the only place the tokens of a turn whose caller was killed are recorded.
+
+_AGENTS_DIR = os.environ.get("IRONCLAD_AGENTS_DIR", str(Path(__file__).resolve().parent.parent / "agents"))
+_TURN_TITLE = re.compile(r"^\[(?P<role>[a-z_]+)\].*?idemKey=(?P<key>\S+)", re.S)
+_ROLE_STEP = {"intake": "intake", "investigator": "investigate", "communicator": "notify"}
+_nasiko_cache: dict[str, tuple[float, dict]] = {}
+
+
+def _nasiko_turns(wf: str) -> dict:
+    import sys
+    from datetime import datetime
+    if _AGENTS_DIR not in sys.path:
+        sys.path.insert(0, _AGENTS_DIR)
+    import client  # agents/client.py: logs in to the local Nasiko stack with its own .env credentials
+
+    sid = client.session_id_for(wf)
+    out = {"wf": wf, "sessionId": sid, "sessionUrl": f"http://localhost:8080/sessions/{sid}", "available": True}
+    try:
+        data = client.nasiko_request("GET", f"/api/observability/session/{sid}/turns").json()
+    except Exception as e:  # Nasiko down or session not created yet: the UI shows the witness as unavailable
+        return {**out, "available": False, "error": str(e)[:200], "turns": [], "byStep": {},
+                "totals": {"turns": 0, "tokens": 0, "costUsd": 0.0}}
+    raw = data if isinstance(data, list) else (data.get("turns") or data.get("items") or data.get("data") or [])
+    turns = []
+    for t in raw:
+        m = _TURN_TITLE.match(t.get("title") or "")
+        role = m.group("role") if m else "unknown"
+        key = m.group("key") if m else "None"
+        step = key.split(":")[-1] if ":" in key else _ROLE_STEP.get(role, role)
+        start = t.get("turn_start")
+        turns.append({"role": role, "step": step, "tokens": int(t.get("tokens") or 0),
+                      "costUsd": float(t.get("cost_usd") or 0), "calls": int(t.get("calls") or 0),
+                      "turnStart": int(datetime.fromisoformat(start.replace("Z", "+00:00")).timestamp() * 1000) if start else None,
+                      "flowId": t.get("flow_id")})
+    turns.sort(key=lambda x: x["turnStart"] or 0)
+    by_step: dict[str, dict] = {}
+    for x in turns:
+        s = by_step.setdefault(x["step"], {"turns": 0, "tokens": 0, "costUsd": 0.0})
+        s["turns"] += 1
+        s["tokens"] += x["tokens"]
+        s["costUsd"] = round(s["costUsd"] + x["costUsd"], 6)
+    return {**out, "turns": turns, "byStep": by_step,
+            "totals": {"turns": len(turns), "tokens": sum(x["tokens"] for x in turns),
+                       "costUsd": round(sum(x["costUsd"] for x in turns), 6)}}
+
+
+@app.get("/runs/{wf}/nasiko")
+async def nasiko_witness(wf: str):
+    hit = _nasiko_cache.get(wf)
+    if hit and time.time() - hit[0] < 2:
+        return hit[1]
+    res = await asyncio.to_thread(_nasiko_turns, wf)  # off the Relate thread: never blocks graph writes
+    _nasiko_cache[wf] = (time.time(), res)
+    return res
+
+
 # ---------------------------------------------------------------- worker heartbeat
 
 class Heartbeat(BaseModel):
