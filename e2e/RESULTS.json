@@ -1,0 +1,1754 @@
+{
+  "scenarios": [
+    {
+      "scenario": "durable-crash-investigate",
+      "n": 1,
+      "title": "Kill mid-investigation, durable: ledger hit on restart, investigation paid once",
+      "claim": "CLM-1017",
+      "mode": "durable",
+      "wf": "claim-CLM-1017-67a775",
+      "pass": true,
+      "error": null,
+      "key": {
+        "investigateAttempts": 2,
+        "ledgerHit": true,
+        "investigateTurns": 1,
+        "investigateTokens": 15845,
+        "investigateCostUsd": 0.098553,
+        "totalTurns": 3,
+        "totalTokens": 22746,
+        "costUsd": 0.152678
+      },
+      "checks": [
+        {
+          "name": "workflow COMPLETED",
+          "pass": true,
+          "actual": "COMPLETED"
+        },
+        {
+          "name": "outcome denied-referred",
+          "pass": true,
+          "actual": "denied-referred"
+        },
+        {
+          "name": "kill recorded during investigate",
+          "pass": true,
+          "actual": [
+            "{\"pid\": 26720, \"duringStep\": \"investigate\"}"
+          ]
+        },
+        {
+          "name": "ingest_claim executed once (replayed from Diagrid history after the restart)",
+          "pass": true,
+          "actual": [
+            "#1 done pid 26720"
+          ]
+        },
+        {
+          "name": "intake executed once (replayed from Diagrid history after the restart)",
+          "pass": true,
+          "actual": [
+            "#1 done pid 26720"
+          ]
+        },
+        {
+          "name": "detect_ring executed once (replayed from Diagrid history after the restart)",
+          "pass": true,
+          "actual": [
+            "#1 done pid 26720"
+          ]
+        },
+        {
+          "name": "investigate executed twice: killed attempt + re-execution on the new worker",
+          "pass": true,
+          "actual": [
+            "#1 running pid 26720",
+            "#2 done pid 18908 ledgerHit"
+          ]
+        },
+        {
+          "name": "re-execution was a ledger hit",
+          "pass": true,
+          "actual": true
+        },
+        {
+          "name": "Nasiko: 1 investigator turn (paid once)",
+          "pass": true,
+          "actual": {
+            "turns": 1,
+            "tokens": 15845,
+            "costUsd": 0.098553
+          }
+        },
+        {
+          "name": "Diagrid: investigate scheduled once, completed once",
+          "pass": true,
+          "actual": {
+            "scheduled": 1,
+            "completed": 1,
+            "failed": 0
+          }
+        },
+        {
+          "name": "no payout for a denied claim",
+          "pass": true,
+          "actual": null
+        }
+      ],
+      "video": "durable-crash-investigate-claim-CLM-1017-67a775-2026-12-11T19-55-55.webm",
+      "screenshots": [
+        "durable-crash-investigate-2026-12-11T19-55-55-1-crash.png",
+        "durable-crash-investigate-2026-12-11T19-55-55-2-recovered.png",
+        "durable-crash-investigate-2026-12-11T19-55-55-done.png",
+        "durable-crash-investigate-2026-12-11T19-55-55-receipt.png"
+      ],
+      "evidence": {
+        "output": {
+          "claimId": "CLM-1017",
+          "recommendation": "deny_refer",
+          "decision": {
+            "approved": false,
+            "approver": "adjuster.on.stage"
+          },
+          "outcome": "denied-referred",
+          "payout": null
+        },
+        "relateAttempts": [
+          {
+            "step": "ingest_claim",
+            "attempt": 1,
+            "status": "done",
+            "pid": 26720,
+            "ledgerHit": false
+          },
+          {
+            "step": "intake",
+            "attempt": 1,
+            "status": "done",
+            "pid": 26720,
+            "ledgerHit": false
+          },
+          {
+            "step": "detect_ring",
+            "attempt": 1,
+            "status": "done",
+            "pid": 26720,
+            "ledgerHit": false
+          },
+          {
+            "step": "investigate",
+            "attempt": 1,
+            "status": "running",
+            "pid": 26720,
+            "ledgerHit": false
+          },
+          {
+            "step": "investigate",
+            "attempt": 2,
+            "status": "done",
+            "pid": 18908,
+            "ledgerHit": true
+          },
+          {
+            "step": "adjuster_gate",
+            "attempt": 1,
+            "status": "done",
+            "pid": 18908,
+            "ledgerHit": false
+          },
+          {
+            "step": "settle",
+            "attempt": 1,
+            "status": "done",
+            "pid": 18908,
+            "ledgerHit": false
+          },
+          {
+            "step": "notify",
+            "attempt": 1,
+            "status": "done",
+            "pid": 18908,
+            "ledgerHit": false
+          }
+        ],
+        "payout": null,
+        "chaos": [
+          {
+            "kind": "kill",
+            "detail": "{\"pid\": 26720, \"duringStep\": \"investigate\"}",
+            "wf": "claim-CLM-1017-67a775"
+          }
+        ],
+        "nasiko": {
+          "sessionUrl": "http://localhost:8080/sessions/ironclad-claim-CLM-1017-67a775",
+          "totals": {
+            "turns": 3,
+            "tokens": 22746,
+            "costUsd": 0.152678
+          },
+          "byStep": {
+            "intake": {
+              "turns": 1,
+              "tokens": 2738,
+              "costUsd": 0.020916
+            },
+            "investigate": {
+              "turns": 1,
+              "tokens": 15845,
+              "costUsd": 0.098553
+            },
+            "notify": {
+              "turns": 1,
+              "tokens": 4163,
+              "costUsd": 0.033209
+            }
+          }
+        },
+        "diagrid": {
+          "status": "completed",
+          "steps": {
+            "notify": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "settle": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "adjuster_gate": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "investigate": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "detect_ring": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "intake": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "ingest_claim": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            }
+          },
+          "events": {
+            "ExecutionCompleted": 1,
+            "TaskCompleted": 7,
+            "TaskScheduled": 7,
+            "EventRaised": 1,
+            "TimerCreated": 1,
+            "ExecutionStarted": 1
+          },
+          "consoleUrl": "https://catalyst.diagrid.io/workflows/ironclad-orchestrator/claim-CLM-1017-67a775?project=default"
+        }
+      },
+      "startedAt": "2026-12-11T19:55:55.213Z",
+      "finishedAt": "2026-12-11T20:15:22.553Z",
+      "liveStateAfter": {
+        "ok": true,
+        "pid": 18908,
+        "agents": "nasiko",
+        "devRun": [
+          "dev run -f dev.yaml --project default --approve"
+        ]
+      }
+    },
+    {
+      "scenario": "naive-crash-investigate",
+      "n": 2,
+      "title": "Kill mid-investigation, naive: investigation paid twice",
+      "claim": "CLM-1017",
+      "mode": "naive",
+      "wf": "claim-CLM-1017-257297",
+      "pass": true,
+      "error": null,
+      "key": {
+        "investigateAttempts": 2,
+        "ledgerHit": false,
+        "investigateTurns": 2,
+        "investigateTokens": 39737,
+        "investigateCostUsd": 0.248793,
+        "totalTurns": 4,
+        "totalTokens": 46624,
+        "costUsd": 0.29812
+      },
+      "checks": [
+        {
+          "name": "workflow COMPLETED",
+          "pass": true,
+          "actual": "COMPLETED"
+        },
+        {
+          "name": "outcome denied-referred",
+          "pass": true,
+          "actual": "denied-referred"
+        },
+        {
+          "name": "kill recorded during investigate",
+          "pass": true,
+          "actual": [
+            "{\"pid\": 18908, \"duringStep\": \"investigate\"}"
+          ]
+        },
+        {
+          "name": "ingest_claim executed once (replayed from Diagrid history after the restart)",
+          "pass": true,
+          "actual": [
+            "#1 done pid 18908"
+          ]
+        },
+        {
+          "name": "intake executed once (replayed from Diagrid history after the restart)",
+          "pass": true,
+          "actual": [
+            "#1 done pid 18908"
+          ]
+        },
+        {
+          "name": "detect_ring executed once (replayed from Diagrid history after the restart)",
+          "pass": true,
+          "actual": [
+            "#1 done pid 18908"
+          ]
+        },
+        {
+          "name": "investigate executed twice: killed attempt + re-execution on the new worker",
+          "pass": true,
+          "actual": [
+            "#1 running pid 18908",
+            "#2 done pid 5616"
+          ]
+        },
+        {
+          "name": "re-execution was NOT a ledger hit (ledger off)",
+          "pass": true,
+          "actual": false
+        },
+        {
+          "name": "Nasiko: 2 investigator turns (paid twice)",
+          "pass": true,
+          "actual": {
+            "turns": 2,
+            "tokens": 39737,
+            "costUsd": 0.248793
+          }
+        },
+        {
+          "name": "Diagrid: investigate scheduled once, completed once",
+          "pass": true,
+          "actual": {
+            "scheduled": 1,
+            "completed": 1,
+            "failed": 0
+          }
+        },
+        {
+          "name": "no payout for a denied claim",
+          "pass": true,
+          "actual": null
+        }
+      ],
+      "video": "naive-crash-investigate-claim-CLM-1017-257297-2026-12-11T20-15-41.webm",
+      "screenshots": [
+        "naive-crash-investigate-2026-12-11T20-15-41-1-crash.png",
+        "naive-crash-investigate-2026-12-11T20-15-41-2-recovered.png",
+        "naive-crash-investigate-2026-12-11T20-15-41-done.png",
+        "naive-crash-investigate-2026-12-11T20-15-41-receipt.png"
+      ],
+      "evidence": {
+        "output": {
+          "claimId": "CLM-1017",
+          "recommendation": "deny_refer",
+          "decision": {
+            "approved": false,
+            "approver": "adjuster.on.stage"
+          },
+          "outcome": "denied-referred",
+          "payout": null
+        },
+        "relateAttempts": [
+          {
+            "step": "ingest_claim",
+            "attempt": 1,
+            "status": "done",
+            "pid": 18908,
+            "ledgerHit": false
+          },
+          {
+            "step": "intake",
+            "attempt": 1,
+            "status": "done",
+            "pid": 18908,
+            "ledgerHit": false
+          },
+          {
+            "step": "detect_ring",
+            "attempt": 1,
+            "status": "done",
+            "pid": 18908,
+            "ledgerHit": false
+          },
+          {
+            "step": "investigate",
+            "attempt": 1,
+            "status": "running",
+            "pid": 18908,
+            "ledgerHit": false
+          },
+          {
+            "step": "investigate",
+            "attempt": 2,
+            "status": "done",
+            "pid": 5616,
+            "ledgerHit": false
+          },
+          {
+            "step": "adjuster_gate",
+            "attempt": 1,
+            "status": "done",
+            "pid": 5616,
+            "ledgerHit": false
+          },
+          {
+            "step": "settle",
+            "attempt": 1,
+            "status": "done",
+            "pid": 5616,
+            "ledgerHit": false
+          },
+          {
+            "step": "notify",
+            "attempt": 1,
+            "status": "done",
+            "pid": 5616,
+            "ledgerHit": false
+          }
+        ],
+        "payout": null,
+        "chaos": [
+          {
+            "kind": "kill",
+            "detail": "{\"pid\": 18908, \"duringStep\": \"investigate\"}",
+            "wf": "claim-CLM-1017-257297"
+          }
+        ],
+        "nasiko": {
+          "sessionUrl": "http://localhost:8080/sessions/ironclad-claim-CLM-1017-257297",
+          "totals": {
+            "turns": 4,
+            "tokens": 46624,
+            "costUsd": 0.29812
+          },
+          "byStep": {
+            "intake": {
+              "turns": 1,
+              "tokens": 2785,
+              "costUsd": 0.018138
+            },
+            "investigate": {
+              "turns": 2,
+              "tokens": 39737,
+              "costUsd": 0.248793
+            },
+            "notify": {
+              "turns": 1,
+              "tokens": 4102,
+              "costUsd": 0.031189
+            }
+          }
+        },
+        "diagrid": {
+          "status": "completed",
+          "steps": {
+            "notify": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "settle": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "adjuster_gate": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "investigate": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "detect_ring": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "intake": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "ingest_claim": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            }
+          },
+          "events": {
+            "ExecutionCompleted": 1,
+            "TaskCompleted": 7,
+            "TaskScheduled": 7,
+            "EventRaised": 1,
+            "TimerCreated": 1,
+            "ExecutionStarted": 1
+          },
+          "consoleUrl": "https://catalyst.diagrid.io/workflows/ironclad-orchestrator/claim-CLM-1017-257297?project=default"
+        }
+      },
+      "startedAt": "2026-12-11T20:15:41.990Z",
+      "finishedAt": "2026-12-11T20:17:42.246Z",
+      "liveStateAfter": {
+        "ok": true,
+        "pid": 5616,
+        "agents": "nasiko",
+        "devRun": [
+          "dev run -f dev.yaml --project default --approve"
+        ]
+      }
+    },
+    {
+      "scenario": "crash-during-settle",
+      "n": 3,
+      "title": "Kill inside settle (the paying step) after approval: settle re-runs, exactly one payout",
+      "claim": "CLM-1019",
+      "mode": "durable",
+      "wf": "claim-CLM-1019-568931",
+      "pass": true,
+      "error": null,
+      "key": {
+        "payouts": 1,
+        "payoutAmount": 14600,
+        "duplicateAttempts": 1,
+        "settleAttempts": 2,
+        "paidBeforeCrash": true,
+        "killReactedMs": 15,
+        "totalTurns": 3,
+        "totalTokens": 23078,
+        "costUsd": 0.154184
+      },
+      "checks": [
+        {
+          "name": "workflow COMPLETED",
+          "pass": true,
+          "actual": "COMPLETED"
+        },
+        {
+          "name": "outcome approved",
+          "pass": true,
+          "actual": "approved"
+        },
+        {
+          "name": "kill recorded for this run",
+          "pass": true,
+          "actual": [
+            "claim-CLM-1019-568931"
+          ]
+        },
+        {
+          "name": "the crash interrupted settle: attempt 1 never finished, attempt 2 ran on the new worker",
+          "pass": true,
+          "actual": {
+            "settle": [
+              "#1 running pid 34400",
+              "#2 done pid 9540"
+            ],
+            "watcher": {
+              "attempt": {
+                "attempt": 1,
+                "id": "claim-CLM-1019-568931:settle:1",
+                "ledgerHit": false,
+                "mode": "durable",
+                "pid": 34400,
+                "startedAt": 1797020528808,
+                "status": "running",
+                "step": "settle",
+                "wf": "claim-CLM-1019-568931"
+              },
+              "reactedMs": 15
+            }
+          }
+        },
+        {
+          "name": "exactly one Payout node for the claim, created by this run",
+          "pass": true,
+          "actual": {
+            "amount": 14600,
+            "approvedBy": "adjuster.on.stage",
+            "claimId": "CLM-1019",
+            "created": false,
+            "createdAt": 1797020528831,
+            "duplicateAttempts": 1,
+            "lastDuplicateAt": 1797020552458,
+            "lastDuplicateWf": "claim-CLM-1019-568931",
+            "wf": "claim-CLM-1019-568931"
+          }
+        },
+        {
+          "name": "payout amount = claim amount",
+          "pass": true,
+          "actual": {
+            "payout": 14600,
+            "claim": 14600
+          }
+        },
+        {
+          "name": "no double payment: duplicateAttempts = 1 if the killed attempt had already paid, else 0",
+          "pass": true,
+          "actual": {
+            "paidBeforeCrash": true,
+            "duplicateAttempts": 1
+          }
+        },
+        {
+          "name": "one decision recorded for this run (the re-executed write is a no-op)",
+          "pass": true,
+          "actual": [
+            "approved"
+          ]
+        },
+        {
+          "name": "Diagrid: settle scheduled once, completed once",
+          "pass": true,
+          "actual": {
+            "scheduled": 1,
+            "completed": 1,
+            "failed": 0
+          }
+        },
+        {
+          "name": "claim status is paid",
+          "pass": true,
+          "actual": "paid"
+        }
+      ],
+      "video": "crash-during-settle-claim-CLM-1019-568931-2026-12-11T20-21-10.webm",
+      "screenshots": [
+        "crash-during-settle-2026-12-11T20-21-10-1-crash.png",
+        "crash-during-settle-2026-12-11T20-21-10-done.png",
+        "crash-during-settle-2026-12-11T20-21-10-receipt.png"
+      ],
+      "evidence": {
+        "output": {
+          "claimId": "CLM-1019",
+          "recommendation": "deny_refer",
+          "decision": {
+            "approved": true,
+            "approver": "adjuster.on.stage"
+          },
+          "outcome": "approved",
+          "payout": {
+            "created": false,
+            "duplicateAttempts": 1,
+            "payout": {
+              "amount": 14600,
+              "approvedBy": "adjuster.on.stage",
+              "claimId": "CLM-1019",
+              "created": false,
+              "createdAt": 1797020528831,
+              "duplicateAttempts": 1,
+              "lastDuplicateAt": 1797020552458,
+              "lastDuplicateWf": "claim-CLM-1019-568931",
+              "wf": "claim-CLM-1019-568931"
+            }
+          }
+        },
+        "relateAttempts": [
+          {
+            "step": "ingest_claim",
+            "attempt": 1,
+            "status": "done",
+            "pid": 34400,
+            "ledgerHit": false
+          },
+          {
+            "step": "intake",
+            "attempt": 1,
+            "status": "done",
+            "pid": 34400,
+            "ledgerHit": false
+          },
+          {
+            "step": "detect_ring",
+            "attempt": 1,
+            "status": "done",
+            "pid": 34400,
+            "ledgerHit": false
+          },
+          {
+            "step": "investigate",
+            "attempt": 1,
+            "status": "done",
+            "pid": 34400,
+            "ledgerHit": false
+          },
+          {
+            "step": "adjuster_gate",
+            "attempt": 1,
+            "status": "done",
+            "pid": 34400,
+            "ledgerHit": false
+          },
+          {
+            "step": "settle",
+            "attempt": 1,
+            "status": "running",
+            "pid": 34400,
+            "ledgerHit": false
+          },
+          {
+            "step": "settle",
+            "attempt": 2,
+            "status": "done",
+            "pid": 9540,
+            "ledgerHit": false
+          },
+          {
+            "step": "notify",
+            "attempt": 1,
+            "status": "done",
+            "pid": 9540,
+            "ledgerHit": false
+          }
+        ],
+        "payout": {
+          "amount": 14600,
+          "approvedBy": "adjuster.on.stage",
+          "claimId": "CLM-1019",
+          "created": false,
+          "createdAt": 1797020528831,
+          "duplicateAttempts": 1,
+          "lastDuplicateAt": 1797020552458,
+          "lastDuplicateWf": "claim-CLM-1019-568931",
+          "wf": "claim-CLM-1019-568931"
+        },
+        "chaos": [
+          {
+            "kind": "kill",
+            "detail": "{\"pid\": 34400}",
+            "wf": "claim-CLM-1019-568931"
+          }
+        ],
+        "nasiko": {
+          "sessionUrl": "http://localhost:8080/sessions/ironclad-claim-CLM-1019-568931",
+          "totals": {
+            "turns": 3,
+            "tokens": 23078,
+            "costUsd": 0.154184
+          },
+          "byStep": {
+            "intake": {
+              "turns": 1,
+              "tokens": 2874,
+              "costUsd": 0.024971
+            },
+            "investigate": {
+              "turns": 1,
+              "tokens": 15195,
+              "costUsd": 0.075198
+            },
+            "notify": {
+              "turns": 1,
+              "tokens": 5009,
+              "costUsd": 0.054015
+            }
+          }
+        },
+        "diagrid": {
+          "status": "completed",
+          "steps": {
+            "notify": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "settle": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "adjuster_gate": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "investigate": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "detect_ring": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "intake": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "ingest_claim": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            }
+          },
+          "events": {
+            "ExecutionCompleted": 1,
+            "TaskCompleted": 7,
+            "TaskScheduled": 7,
+            "EventRaised": 1,
+            "TimerCreated": 1,
+            "ExecutionStarted": 1
+          },
+          "consoleUrl": "https://catalyst.diagrid.io/workflows/ironclad-orchestrator/claim-CLM-1019-568931?project=default"
+        }
+      },
+      "startedAt": "2026-12-11T20:21:10.151Z",
+      "finishedAt": "2026-12-11T20:23:15.651Z",
+      "liveStateAfter": {
+        "ok": true,
+        "pid": 9540,
+        "agents": "nasiko",
+        "devRun": [
+          "dev run -f dev.yaml --project default --approve"
+        ]
+      }
+    },
+    {
+      "scenario": "rate-limit-retries",
+      "n": 4,
+      "title": "Two injected 429s: failed attempts, retry with backoff, success",
+      "claim": "CLM-1012",
+      "mode": "durable",
+      "wf": "claim-CLM-1012-192eac",
+      "pass": true,
+      "error": null,
+      "key": {
+        "intakeAttempts": 3,
+        "intakeFailed": 2,
+        "retryGapsS": [
+          2.3,
+          4.3
+        ],
+        "diagridIntake": {
+          "scheduled": 3,
+          "completed": 1,
+          "failed": 2
+        },
+        "intakeTurns": 1,
+        "outcome": "approved",
+        "payout": 5480,
+        "totalTurns": 3,
+        "totalTokens": 24807,
+        "costUsd": 0.129008
+      },
+      "checks": [
+        {
+          "name": "workflow COMPLETED",
+          "pass": true,
+          "actual": "COMPLETED"
+        },
+        {
+          "name": "Relate: intake attempts = 2 failed (429) then 1 done",
+          "pass": true,
+          "actual": [
+            "#1 failed pid 9540 (429 Too Many Requests (injected by chaos menu))",
+            "#2 failed pid 9540 (429 Too Many Requests (injected by chaos menu))",
+            "#3 done pid 9540"
+          ]
+        },
+        {
+          "name": "Diagrid: intake scheduled 3x, failed 2x, completed 1x",
+          "pass": true,
+          "actual": {
+            "scheduled": 3,
+            "completed": 1,
+            "failed": 2
+          }
+        },
+        {
+          "name": "Nasiko: 1 intake turn (the 429s cost no tokens)",
+          "pass": true,
+          "actual": {
+            "turns": 1,
+            "tokens": 2798,
+            "costUsd": 0.023556
+          }
+        },
+        {
+          "name": "no other step retried",
+          "pass": true,
+          "actual": [
+            "ingest_claim#1 done pid 9540",
+            "detect_ring#1 done pid 9540",
+            "investigate#1 done pid 9540",
+            "settle#1 done pid 9540",
+            "notify#1 done pid 9540"
+          ]
+        }
+      ],
+      "video": "rate-limit-retries-claim-CLM-1012-192eac-2026-12-11T20-23-25.webm",
+      "screenshots": [
+        "rate-limit-retries-2026-12-11T20-23-25-1-retried.png",
+        "rate-limit-retries-2026-12-11T20-23-25-done.png",
+        "rate-limit-retries-2026-12-11T20-23-25-receipt.png"
+      ],
+      "evidence": {
+        "output": {
+          "claimId": "CLM-1012",
+          "recommendation": "approve",
+          "decision": {
+            "approved": true,
+            "approver": "auto"
+          },
+          "outcome": "approved",
+          "payout": {
+            "created": true,
+            "duplicateAttempts": 0,
+            "payout": {
+              "amount": 5480,
+              "approvedBy": "auto",
+              "claimId": "CLM-1012",
+              "created": true,
+              "createdAt": 1797020656722,
+              "duplicateAttempts": 0,
+              "wf": "claim-CLM-1012-192eac"
+            }
+          }
+        },
+        "relateAttempts": [
+          {
+            "step": "ingest_claim",
+            "attempt": 1,
+            "status": "done",
+            "pid": 9540,
+            "ledgerHit": false
+          },
+          {
+            "step": "intake",
+            "attempt": 1,
+            "status": "failed",
+            "pid": 9540,
+            "ledgerHit": false,
+            "note": "429 Too Many Requests (injected by chaos menu)"
+          },
+          {
+            "step": "intake",
+            "attempt": 2,
+            "status": "failed",
+            "pid": 9540,
+            "ledgerHit": false,
+            "note": "429 Too Many Requests (injected by chaos menu)"
+          },
+          {
+            "step": "intake",
+            "attempt": 3,
+            "status": "done",
+            "pid": 9540,
+            "ledgerHit": false
+          },
+          {
+            "step": "detect_ring",
+            "attempt": 1,
+            "status": "done",
+            "pid": 9540,
+            "ledgerHit": false
+          },
+          {
+            "step": "investigate",
+            "attempt": 1,
+            "status": "done",
+            "pid": 9540,
+            "ledgerHit": false
+          },
+          {
+            "step": "settle",
+            "attempt": 1,
+            "status": "done",
+            "pid": 9540,
+            "ledgerHit": false
+          },
+          {
+            "step": "notify",
+            "attempt": 1,
+            "status": "done",
+            "pid": 9540,
+            "ledgerHit": false
+          }
+        ],
+        "payout": {
+          "amount": 5480,
+          "approvedBy": "auto",
+          "claimId": "CLM-1012",
+          "created": true,
+          "createdAt": 1797020656722,
+          "duplicateAttempts": 0,
+          "wf": "claim-CLM-1012-192eac"
+        },
+        "chaos": [],
+        "nasiko": {
+          "sessionUrl": "http://localhost:8080/sessions/ironclad-claim-CLM-1012-192eac",
+          "totals": {
+            "turns": 3,
+            "tokens": 24807,
+            "costUsd": 0.129008
+          },
+          "byStep": {
+            "intake": {
+              "turns": 1,
+              "tokens": 2798,
+              "costUsd": 0.023556
+            },
+            "investigate": {
+              "turns": 1,
+              "tokens": 18158,
+              "costUsd": 0.074309
+            },
+            "notify": {
+              "turns": 1,
+              "tokens": 3851,
+              "costUsd": 0.031143
+            }
+          }
+        },
+        "diagrid": {
+          "status": "completed",
+          "steps": {
+            "notify": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "settle": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "investigate": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "detect_ring": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "intake": {
+              "scheduled": 3,
+              "completed": 1,
+              "failed": 2
+            },
+            "ingest_claim": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            }
+          },
+          "events": {
+            "ExecutionCompleted": 1,
+            "TaskCompleted": 6,
+            "TaskScheduled": 8,
+            "TimerFired": 2,
+            "TimerCreated": 2,
+            "TaskFailed": 2,
+            "ExecutionStarted": 1
+          },
+          "consoleUrl": "https://catalyst.diagrid.io/workflows/ironclad-orchestrator/claim-CLM-1012-192eac?project=default"
+        }
+      },
+      "startedAt": "2026-12-11T20:23:25.059Z",
+      "finishedAt": "2026-12-11T20:24:45.944Z",
+      "liveStateAfter": {
+        "ok": true,
+        "pid": 9540,
+        "agents": "nasiko",
+        "devRun": [
+          "dev run -f dev.yaml --project default --approve"
+        ]
+      },
+      "mcpCrossCheck": {
+        "tool": "mcp__plugin_diagrid_diagrid__diagrid_get_workflow_run",
+        "appId": "ironclad-orchestrator",
+        "project": "default",
+        "intakeHistory": [
+          "TaskScheduled id2 20:23:29.81",
+          "TaskFailed 20:23:29.99 \"429 Too Many Requests (injected by chaos menu)\"",
+          "TimerCreated fire +2 s",
+          "TimerFired 20:23:32.00",
+          "TaskScheduled id4 20:23:32.15",
+          "TaskFailed 20:23:32.32 \"429 ...\"",
+          "TimerCreated fire +4 s",
+          "TimerFired 20:23:36.32",
+          "TaskScheduled id6 20:23:36.48",
+          "TaskCompleted 20:23:46.94"
+        ],
+        "agreesWithCli": true
+      }
+    },
+    {
+      "scenario": "crash-waiting-for-adjuster",
+      "n": 5,
+      "title": "Kill while waiting for the adjuster: resumes, approval lands, one payout",
+      "claim": "CLM-1025",
+      "mode": "durable",
+      "wf": "claim-CLM-1025-520f17",
+      "pass": true,
+      "error": null,
+      "key": {
+        "workerPids": [
+          9540,
+          17248
+        ],
+        "diagridStatusWhileDown": "running",
+        "payouts": 1,
+        "payoutAmount": 27400,
+        "duplicateAttempts": 0,
+        "totalTurns": 3,
+        "totalTokens": 21260,
+        "costUsd": 0.125212
+      },
+      "checks": [
+        {
+          "name": "Diagrid before the kill: RUNNING, parked on when_any(adjuster_decision, 600 s approval timer), no event raised yet (TimerCreated < kill < EventRaised)",
+          "pass": true,
+          "actual": {
+            "approvalTimerCreated": "2026-12-11T20:25:30.757561448Z",
+            "timerSeconds": 600,
+            "killTs": "2026-12-11T20:26:40.157Z",
+            "eventRaised": "2026-12-11T20:27:20.694511924Z",
+            "diagridStatusWhileDown": "running"
+          },
+          "rescored": "evaluated after the run from Diagrid Cloud history (CLI) + the Relate chaos record; replaces the original check, see failedApproaches"
+        },
+        {
+          "name": "Diagrid kept the run RUNNING while the worker was dead",
+          "pass": true,
+          "actual": "running"
+        },
+        {
+          "name": "kill recorded for this run",
+          "pass": true,
+          "actual": [
+            "claim-CLM-1025-520f17"
+          ]
+        },
+        {
+          "name": "workflow COMPLETED",
+          "pass": true,
+          "actual": "COMPLETED"
+        },
+        {
+          "name": "decision came from the adjuster after the restart",
+          "pass": true,
+          "actual": {
+            "approved": true,
+            "approver": "adjuster.on.stage"
+          }
+        },
+        {
+          "name": "adjuster_gate and investigate executed once (no step re-ran)",
+          "pass": true,
+          "actual": {
+            "gate": [
+              "#1 done pid 9540"
+            ],
+            "investigate": [
+              "#1 done pid 9540"
+            ]
+          }
+        },
+        {
+          "name": "settle ran once, on the new worker",
+          "pass": true,
+          "actual": [
+            "#1 done pid 17248"
+          ]
+        },
+        {
+          "name": "one payout, no duplicates",
+          "pass": true,
+          "actual": {
+            "amount": 27400,
+            "approvedBy": "adjuster.on.stage",
+            "claimId": "CLM-1025",
+            "created": true,
+            "createdAt": 1797020849400,
+            "duplicateAttempts": 0,
+            "wf": "claim-CLM-1025-520f17"
+          }
+        },
+        {
+          "name": "Diagrid: adjuster_decision raised once",
+          "pass": true,
+          "actual": {
+            "ExecutionCompleted": 1,
+            "TaskCompleted": 7,
+            "TaskScheduled": 7,
+            "EventRaised": 1,
+            "TimerCreated": 1,
+            "ExecutionStarted": 1
+          }
+        }
+      ],
+      "video": "crash-waiting-for-adjuster-claim-CLM-1025-520f17-2026-12-11T20-24-49.webm",
+      "screenshots": [
+        "crash-waiting-for-adjuster-2026-12-11T20-24-49-1-waiting.png",
+        "crash-waiting-for-adjuster-2026-12-11T20-24-49-2-crash.png",
+        "crash-waiting-for-adjuster-2026-12-11T20-24-49-done.png",
+        "crash-waiting-for-adjuster-2026-12-11T20-24-49-receipt.png"
+      ],
+      "evidence": {
+        "output": {
+          "claimId": "CLM-1025",
+          "recommendation": "approve",
+          "decision": {
+            "approved": true,
+            "approver": "adjuster.on.stage"
+          },
+          "outcome": "approved",
+          "payout": {
+            "created": true,
+            "duplicateAttempts": 0,
+            "payout": {
+              "amount": 27400,
+              "approvedBy": "adjuster.on.stage",
+              "claimId": "CLM-1025",
+              "created": true,
+              "createdAt": 1797020849400,
+              "duplicateAttempts": 0,
+              "wf": "claim-CLM-1025-520f17"
+            }
+          }
+        },
+        "relateAttempts": [
+          {
+            "step": "ingest_claim",
+            "attempt": 1,
+            "status": "done",
+            "pid": 9540,
+            "ledgerHit": false
+          },
+          {
+            "step": "intake",
+            "attempt": 1,
+            "status": "done",
+            "pid": 9540,
+            "ledgerHit": false
+          },
+          {
+            "step": "detect_ring",
+            "attempt": 1,
+            "status": "done",
+            "pid": 9540,
+            "ledgerHit": false
+          },
+          {
+            "step": "investigate",
+            "attempt": 1,
+            "status": "done",
+            "pid": 9540,
+            "ledgerHit": false
+          },
+          {
+            "step": "adjuster_gate",
+            "attempt": 1,
+            "status": "done",
+            "pid": 9540,
+            "ledgerHit": false
+          },
+          {
+            "step": "settle",
+            "attempt": 1,
+            "status": "done",
+            "pid": 17248,
+            "ledgerHit": false
+          },
+          {
+            "step": "notify",
+            "attempt": 1,
+            "status": "done",
+            "pid": 17248,
+            "ledgerHit": false
+          }
+        ],
+        "payout": {
+          "amount": 27400,
+          "approvedBy": "adjuster.on.stage",
+          "claimId": "CLM-1025",
+          "created": true,
+          "createdAt": 1797020849400,
+          "duplicateAttempts": 0,
+          "wf": "claim-CLM-1025-520f17"
+        },
+        "chaos": [
+          {
+            "kind": "kill",
+            "detail": "{\"pid\": 9540}",
+            "wf": "claim-CLM-1025-520f17"
+          }
+        ],
+        "nasiko": {
+          "sessionUrl": "http://localhost:8080/sessions/ironclad-claim-CLM-1025-520f17",
+          "totals": {
+            "turns": 3,
+            "tokens": 21260,
+            "costUsd": 0.125212
+          },
+          "byStep": {
+            "intake": {
+              "turns": 1,
+              "tokens": 2816,
+              "costUsd": 0.023766
+            },
+            "investigate": {
+              "turns": 1,
+              "tokens": 14459,
+              "costUsd": 0.069061
+            },
+            "notify": {
+              "turns": 1,
+              "tokens": 3985,
+              "costUsd": 0.032385
+            }
+          }
+        },
+        "diagrid": {
+          "status": "completed",
+          "steps": {
+            "notify": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "settle": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "adjuster_gate": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "investigate": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "detect_ring": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "intake": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "ingest_claim": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            }
+          },
+          "events": {
+            "ExecutionCompleted": 1,
+            "TaskCompleted": 7,
+            "TaskScheduled": 7,
+            "EventRaised": 1,
+            "TimerCreated": 1,
+            "ExecutionStarted": 1
+          },
+          "consoleUrl": "https://catalyst.diagrid.io/workflows/ironclad-orchestrator/claim-CLM-1025-520f17?project=default"
+        }
+      },
+      "startedAt": "2026-12-11T20:24:49.753Z",
+      "finishedAt": "2026-12-11T20:28:01.876Z",
+      "liveStateAfter": {
+        "ok": true,
+        "pid": 17248,
+        "agents": "nasiko",
+        "devRun": [
+          "dev run -f dev.yaml --project default --approve"
+        ]
+      },
+      "rescoredNote": "The recorded video ends with \"FAIL: 8/9 checks\" from the original (wrong) check; the run itself is unchanged. Re-running was not possible without a second payout on CLM-1025 or touching claims other scenarios/agents rely on."
+    },
+    {
+      "scenario": "approval-timeout-escalation",
+      "n": 6,
+      "title": "No adjuster answer: durable timer escalates, nothing paid",
+      "claim": "CLM-1002",
+      "mode": "durable",
+      "wf": "claim-CLM-1002-30b75a",
+      "pass": true,
+      "error": null,
+      "key": {
+        "approver": "timeout-escalated-to-senior-adjuster",
+        "outcome": "denied-referred",
+        "escalatedAfterS": 45,
+        "diagridTimerS": [
+          45
+        ],
+        "waitingExternalEventWhileParked": false,
+        "payouts": 0,
+        "totalTurns": 3,
+        "totalTokens": 16026,
+        "costUsd": 0.105946
+      },
+      "checks": [
+        {
+          "name": "live worker runs e2e/dev-timeout.yaml (IRONCLAD_APPROVAL_TIMEOUT_S=45)",
+          "pass": true,
+          "actual": [
+            "dev run -f e2e\\dev-timeout.yaml --project default --approve"
+          ]
+        },
+        {
+          "name": "Diagrid parked the run on a 45 s approval timer (TimerCreated fire_at - created)",
+          "pass": true,
+          "actual": {
+            "timers": [
+              {
+                "createdAt": "2026-12-11T20:30:02.622458012Z",
+                "fireAt": "2026-12-11T20:30:47.460606Z",
+                "seconds": 45
+              }
+            ],
+            "waitingExternalEvent": false
+          }
+        },
+        {
+          "name": "workflow COMPLETED",
+          "pass": true,
+          "actual": "COMPLETED"
+        },
+        {
+          "name": "auto-escalated: approver = timeout-escalated-to-senior-adjuster, not approved",
+          "pass": true,
+          "actual": {
+            "approved": false,
+            "approver": "timeout-escalated-to-senior-adjuster"
+          }
+        },
+        {
+          "name": "outcome denied-referred",
+          "pass": true,
+          "actual": "denied-referred"
+        },
+        {
+          "name": "escalated after the 45 s timer (not before)",
+          "pass": true,
+          "actual": 45
+        },
+        {
+          "name": "no payout without a human",
+          "pass": true,
+          "actual": null
+        },
+        {
+          "name": "Diagrid: timer fired, no adjuster event raised",
+          "pass": true,
+          "actual": {
+            "ExecutionCompleted": 1,
+            "TaskCompleted": 7,
+            "TaskScheduled": 7,
+            "TimerFired": 1,
+            "TimerCreated": 1,
+            "ExecutionStarted": 1
+          }
+        }
+      ],
+      "video": "approval-timeout-escalation-claim-CLM-1002-30b75a-2026-12-11T20-29-02.webm",
+      "screenshots": [
+        "approval-timeout-escalation-2026-12-11T20-29-02-1-waiting.png",
+        "approval-timeout-escalation-2026-12-11T20-29-02-done.png",
+        "approval-timeout-escalation-2026-12-11T20-29-02-receipt.png"
+      ],
+      "evidence": {
+        "output": {
+          "claimId": "CLM-1002",
+          "recommendation": "approve",
+          "decision": {
+            "approved": false,
+            "approver": "timeout-escalated-to-senior-adjuster"
+          },
+          "outcome": "denied-referred",
+          "payout": null
+        },
+        "relateAttempts": [
+          {
+            "step": "ingest_claim",
+            "attempt": 1,
+            "status": "done",
+            "pid": 6448,
+            "ledgerHit": false
+          },
+          {
+            "step": "intake",
+            "attempt": 1,
+            "status": "done",
+            "pid": 6448,
+            "ledgerHit": false
+          },
+          {
+            "step": "detect_ring",
+            "attempt": 1,
+            "status": "done",
+            "pid": 6448,
+            "ledgerHit": false
+          },
+          {
+            "step": "investigate",
+            "attempt": 1,
+            "status": "done",
+            "pid": 6448,
+            "ledgerHit": false
+          },
+          {
+            "step": "adjuster_gate",
+            "attempt": 1,
+            "status": "done",
+            "pid": 6448,
+            "ledgerHit": false
+          },
+          {
+            "step": "settle",
+            "attempt": 1,
+            "status": "done",
+            "pid": 6448,
+            "ledgerHit": false
+          },
+          {
+            "step": "notify",
+            "attempt": 1,
+            "status": "done",
+            "pid": 6448,
+            "ledgerHit": false
+          }
+        ],
+        "payout": null,
+        "chaos": [],
+        "nasiko": {
+          "sessionUrl": "http://localhost:8080/sessions/ironclad-claim-CLM-1002-30b75a",
+          "totals": {
+            "turns": 3,
+            "tokens": 16026,
+            "costUsd": 0.105946
+          },
+          "byStep": {
+            "intake": {
+              "turns": 1,
+              "tokens": 2743,
+              "costUsd": 0.022246
+            },
+            "investigate": {
+              "turns": 1,
+              "tokens": 11512,
+              "costUsd": 0.064949
+            },
+            "notify": {
+              "turns": 1,
+              "tokens": 1771,
+              "costUsd": 0.018751
+            }
+          }
+        },
+        "diagrid": {
+          "status": "completed",
+          "steps": {
+            "notify": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "settle": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "adjuster_gate": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "investigate": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "detect_ring": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "intake": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "ingest_claim": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            }
+          },
+          "events": {
+            "ExecutionCompleted": 1,
+            "TaskCompleted": 7,
+            "TaskScheduled": 7,
+            "TimerFired": 1,
+            "TimerCreated": 1,
+            "ExecutionStarted": 1
+          },
+          "consoleUrl": "https://catalyst.diagrid.io/workflows/ironclad-orchestrator/claim-CLM-1002-30b75a?project=default"
+        }
+      },
+      "startedAt": "2026-12-11T20:29:02.965Z",
+      "finishedAt": "2026-12-11T20:31:43.334Z",
+      "liveStateAfter": {
+        "ok": true,
+        "pid": 21996,
+        "agents": "nasiko",
+        "devRun": [
+          "dev run -f dev.yaml --project default --approve"
+        ]
+      }
+    }
+  ],
+  "updatedAt": "2026-12-11T20:31:43.335Z",
+  "failedApproaches": [
+    {
+      "scenario": "crash-during-settle",
+      "status": "FAILURE (approach)",
+      "wf": "claim-CLM-1011-1805d0",
+      "claim": "CLM-1011",
+      "video": "crash-during-settle-claim-CLM-1011-1805d0-2026-12-11T20-17-50.webm",
+      "approach": "POST :8002/chaos/kill {duringStep:\"settle\", delaySeconds:0.5} armed before approval",
+      "why": "settle takes ~54 ms (start 320226, decision +16 ms, payout +39 ms, end +54 ms) but the orchestrator clamps a duringStep kill to >= 0.5 s, so the kill fired 519 ms after settle started, inside notify. Its 9 checks passed (one payout, duplicateAttempts 0) but settle itself was never interrupted.",
+      "replacedBy": "a watcher on GET :7400/events that POSTs /chaos/kill {delaySeconds:0} on the attempt_start of settle; rerun on CLM-1019 because CLM-1011 already holds its one Payout",
+      "checks": [
+        {
+          "name": "workflow COMPLETED",
+          "pass": true,
+          "actual": "COMPLETED"
+        },
+        {
+          "name": "outcome approved",
+          "pass": true,
+          "actual": "approved"
+        },
+        {
+          "name": "kill recorded during settle",
+          "pass": true,
+          "actual": [
+            "{\"pid\": 5616, \"duringStep\": \"settle\"}"
+          ]
+        },
+        {
+          "name": "exactly one Payout node for the claim, created by this run",
+          "pass": true,
+          "actual": {
+            "amount": 35200,
+            "approvedBy": "adjuster.on.stage",
+            "claimId": "CLM-1011",
+            "created": true,
+            "createdAt": 1797020320265,
+            "duplicateAttempts": 0,
+            "wf": "claim-CLM-1011-1805d0"
+          }
+        },
+        {
+          "name": "payout amount = claim amount ($35,200)",
+          "pass": true,
+          "actual": 35200
+        },
+        {
+          "name": "repeat settle did not pay again: duplicateAttempts >= 1 if settle re-ran, else a single attempt",
+          "pass": true,
+          "actual": {
+            "settleAttempts": [
+              "#1 done pid 5616"
+            ],
+            "duplicateAttempts": 0
+          }
+        },
+        {
+          "name": "one decision recorded for this run",
+          "pass": true,
+          "actual": [
+            "approved"
+          ]
+        },
+        {
+          "name": "Diagrid: settle scheduled once, completed once",
+          "pass": true,
+          "actual": {
+            "scheduled": 1,
+            "completed": 1,
+            "failed": 0
+          }
+        },
+        {
+          "name": "claim status is paid",
+          "pass": true,
+          "actual": "paid"
+        }
+      ],
+      "key": {
+        "payouts": 1,
+        "payoutAmount": 35200,
+        "duplicateAttempts": 0,
+        "settleAttempts": 1,
+        "interruptedSteps": [
+          "notify"
+        ],
+        "totalTurns": 3,
+        "totalTokens": 21546,
+        "costUsd": 0.123974
+      }
+    },
+    {
+      "scenario": "crash-waiting-for-adjuster",
+      "status": "FAILURE (approach)",
+      "wf": "claim-CLM-1025-520f17",
+      "approach": "assert Diagrid execution.conditions.waitingExternalEvent == true while the run is parked at the adjuster gate",
+      "why": "Diagrid does not set that condition for an external-event wait raced against a timer (when_any). Verified live on claim-CLM-1002-30b75a while parked: CLI and MCP diagrid_list_workflow_runs both report waitingExternalEvent:false, and the condition filter returns no runs.",
+      "replacedBy": "RUNNING + approval TimerCreated present + no EventRaised (scenarios.mjs parkedInDiagrid); for this run evaluated from the recorded history ordering",
+      "originalCheck": {
+        "name": "Diagrid was waiting on adjuster_decision before the kill",
+        "pass": false
+      }
+    }
+  ],
+  "notes": [
+    "crash-during-settle runs on CLM-1019 (--claim): CLM-1011 already holds its one Payout from the failed first approach (Payout = MERGE on claimId).",
+    "The UI no-ledger baseline claim-CLM-1017-n1 predates the Nasiko MCP redeploy; claim-CLM-1017-257297 (scenario 2) is the same-deploy naive run.",
+    "Diagrid conditions.waitingExternalEvent stays false for a run parked on when_any(external event, timer): verified with CLI and MCP on claim-CLM-1002-30b75a."
+  ]
+}

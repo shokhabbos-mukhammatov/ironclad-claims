@@ -3,29 +3,291 @@
   "as_of": "2026-12-11",
   "thesis": "Insurance fraud costs the US hundreds of billions a year, and organized rings only show up when near-duplicate identities are linked across claims. AI agents can run that investigation, but infrastructure runs each step at least once, so a crash can strand a claim, bill LLM work twice or pay a claimant twice; Ironclad Claims makes each happen exactly once and keeps an audit trail.",
   "claims": [
-    {"id": "S1", "statement": "Insurance fraud costs the US at least $308.6 billion a year.", "type": "sourced", "value": "$308.6B per year", "source": {"title": "The Impact of Insurance Fraud on the U.S. Economy", "publisher": "Coalition Against Insurance Fraud / Colorado State University Global", "year": 2022, "url": "https://insurancefraud.org/wp-content/uploads/The-Impact-of-Insurance-Fraud-on-the-U.S.-Economy-Report-2022-8.26.2022.pdf"}, "evidence": null},
-    {"id": "S2", "statement": "Property and casualty insurance fraud is estimated at $45 billion a year.", "type": "sourced", "value": "$45B per year", "source": {"title": "The Impact of Insurance Fraud on the U.S. Economy", "publisher": "Coalition Against Insurance Fraud / Colorado State University Global", "year": 2022, "url": "https://insurancefraud.org/wp-content/uploads/The-Impact-of-Insurance-Fraud-on-the-U.S.-Economy-Report-2022-8.26.2022.pdf"}, "evidence": null},
-    {"id": "S3", "statement": "Record-by-record fraud checks catch lone fraudsters but miss rings that share identifiers such as phones and addresses; graph traversal exposes them.", "type": "sourced", "value": null, "source": {"title": "Improving first-party bank fraud detection with graph databases", "publisher": "Neo4j", "year": 2016, "url": "https://neo4j.com/blog/fraud-detection/first-party-bank-fraud-detection-graph-databases/"}, "evidence": null},
-    {"id": "S4", "statement": "Insurers ranked link/social network analysis among their two most likely anti-fraud technology investments (CAIF/SAS survey of 84 mostly P&C insurers).", "type": "sourced", "value": "top 2 of technologies considered", "source": {"title": "Background on: Insurance fraud", "publisher": "Insurance Information Institute (citing Coalition Against Insurance Fraud / SAS survey)", "year": 2019, "url": "https://www.iii.org/article/background-on-insurance-fraud"}, "evidence": null},
-    {"id": "S5", "statement": "Dapr Workflow guarantees each activity executes at least once and recommends idempotent activity logic.", "type": "sourced", "value": "at-least-once", "source": {"title": "Workflow features and concepts", "publisher": "Dapr", "year": 2026, "accessed": "2026-12-11", "url": "https://docs.dapr.io/developing-applications/building-blocks/workflow/workflow-features-concepts/"}, "evidence": null},
-    {"id": "S6", "statement": "Amazon SQS standard queues can deliver a message more than once; AWS tells developers to design idempotent applications.", "type": "sourced", "value": "at-least-once", "source": {"title": "Amazon SQS at-least-once delivery", "publisher": "Amazon Web Services", "year": 2026, "accessed": "2026-12-11", "url": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues-at-least-once-delivery.html"}, "evidence": null},
-    {"id": "S7", "statement": "Stripe supports idempotency keys so a request can be retried without performing the same operation twice; v1 keys are removed after at least 24 hours.", "type": "sourced", "value": "24 h key retention (API v1)", "source": {"title": "Idempotent requests", "publisher": "Stripe", "year": 2026, "accessed": "2026-12-11", "url": "https://docs.stripe.com/api/idempotent_requests"}, "evidence": null},
-    {"id": "S8", "statement": "The Claude API returns 429 rate_limit_error, 504 timeout_error and 529 overloaded_error; the SDK retries connection errors, timeouts, 408, 409, 429 and 5xx by default.", "type": "sourced", "value": "429 / 504 / 529", "source": {"title": "Claude API errors", "publisher": "Anthropic", "year": 2026, "accessed": "2026-12-11", "url": "https://platform.claude.com/docs/en/api/errors"}, "evidence": null},
-    {"id": "S9", "statement": "Checkpoint-based agent frameworks (LangGraph, CrewAI, Google ADK) save state but do not automatically resume a crashed workflow; durable execution does.", "type": "sourced", "value": null, "source": {"title": "Checkpoints Are Not Durable Execution: Why LangGraph, CrewAI, Google ADK and Others Fall Short for Production Agent Workflows", "publisher": "Diagrid (Yaron Schneider)", "year": 2026, "url": "https://www.diagrid.io/blog/checkpoints-are-not-durable-execution-why-langgraph-crewai-google-adk-and-others-fall-short-for-production-agent-workflows"}, "evidence": null},
-    {"id": "S10", "statement": "Gartner predicts over 40% of agentic AI projects will be canceled by the end of 2027 due to escalating costs, unclear business value or inadequate risk controls.", "type": "sourced", "value": ">40% by end of 2027", "source": {"title": "Gartner Predicts Over 40% of Agentic AI Projects Will Be Canceled by End of 2027", "publisher": "Gartner", "year": 2025, "url": "https://www.gartner.com/en/newsroom/press-releases/2025-06-25-gartner-predicts-over-40-percent-of-agentic-ai-projects-will-be-canceled-by-end-of-2027"}, "evidence": null},
-    {"id": "S11", "statement": "The NAIC model bulletin (adopted Dec 4, 2023) asks insurers for a written AI program covering claim administration and payment and fraud detection, with governance, internal audit and documentation regulators may request in an examination.", "type": "sourced", "value": null, "source": {"title": "Model Bulletin: Use of Artificial Intelligence Systems by Insurers", "publisher": "National Association of Insurance Commissioners", "year": 2023, "url": "https://content.naic.org/sites/default/files/inline-files/2023-12-4%20Model%20Bulletin_Adopted_0.pdf"}, "evidence": null},
-    {"id": "S12", "statement": "24 states had adopted the NAIC AI model bulletin as of March 2025.", "type": "sourced", "value": "24 states", "source": {"title": "Nearly Half of States Have Now Adopted NAIC Model Bulletin on Insurers' Use of AI", "publisher": "Quarles & Brady LLP", "year": 2025, "url": "https://www.quarles.com/newsroom/publications/nearly-half-of-states-have-now-adopted-naic-model-bulletin-on-insurers-use-of-ai"}, "evidence": null},
-    {"id": "S13", "statement": "The EU AI Act lists AI for risk assessment and pricing of natural persons in life and health insurance as high-risk (Annex III 5(c)); claims fraud detection is not itself listed.", "type": "sourced", "value": null, "source": {"title": "EU AI Act Explorer: Annex III (Regulation (EU) 2024/1689)", "publisher": "Future of Life Institute", "year": 2024, "url": "https://artificialintelligenceact.eu/annex/3/"}, "evidence": null},
-    {"id": "M1", "statement": "Durable run with the Relate ledger on: worker killed 8 s into investigate; 1 investigator turn of 31,778 tokens; whole run 39,159 tokens, $0.218; outcome denied and referred to SIU.", "type": "measured", "value": {"investigator_turns": 1, "investigation_tokens": 31778, "run_tokens": 39159, "run_cost_usd": 0.218}, "source": null, "evidence": "Workflow instance claim-CLM-1017-r1; Nasiko per-turn records (session ironclad-claim-CLM-1017-r1); Relate GET :7400/runs/claim-CLM-1017-r1/timeline shows attempt 2 with ledgerHit=true."},
-    {"id": "M2", "statement": "Naive run with the ledger off, same claim and same crash: 2 investigator turns totalling 43,277 tokens; whole run 50,198 tokens, $0.277; same outcome.", "type": "measured", "value": {"investigator_turns": 2, "investigation_tokens": 43277, "run_tokens": 50198, "run_cost_usd": 0.277}, "source": null, "evidence": "Workflow instance claim-CLM-1017-n1; Nasiko per-turn records."},
-    {"id": "M3", "statement": "On restart Diagrid replayed ingest_claim, intake and detect_ring from history without re-running them; its history shows each step scheduled and completed once.", "type": "measured", "value": null, "source": null, "evidence": "Diagrid console: https://catalyst.diagrid.io/workflows/ironclad-orchestrator/claim-CLM-1017-r1?project=default (requires project access)."},
-    {"id": "M4", "statement": "Identity resolution exposes the ring: exact matching links 2 claims (score 0.17); after SAME_AS resolution a 5-claim ring (score 0.97, $97,050 exposure); look-alike decoys do not merge.", "type": "measured", "value": {"exact": {"claims": 2, "score": 0.17}, "resolved": {"claims": 5, "score": 0.97, "exposure_usd": 97050}}, "source": null, "evidence": "POST :7400/admin/seed?reset=true&resolve=false; POST :7400/claims/CLM-1017/ring; POST :7400/claims/CLM-1017/resolve; POST :7400/claims/CLM-1017/ring (graph/app.py). Sample data is fictional."},
-    {"id": "M5", "statement": "Claim CLM-1011 ($35,200): worker killed mid-investigation, restarted, run parked for adjuster approval, approved; Relate recorded exactly one payout.", "type": "measured", "value": {"payout_records": 1, "claim_amount_usd": 35200}, "source": null, "evidence": "Payout node MERGE (p:Payout {claimId:'CLM-1011'}) behind a uniqueness constraint; repeats increment duplicateAttempts. Payment API is simulated."},
-    {"id": "M6", "statement": "The adjuster approval wait survives a hard kill and completes on approval; with no answer the escalation timer fires.", "type": "measured", "value": null, "source": null, "evidence": "Diagrid runs spike-kill-1 (kill while parked on wait_for_external_event, then approve) and spike-timeout-1 (timer branch)."},
-    {"id": "M7", "statement": "On this crash, the ledger saved 11,039 tokens (22%) and $0.059 (21%) versus the naive run.", "type": "measured", "value": {"tokens_saved": 11039, "pct_tokens": 22, "usd_saved": 0.059, "pct_usd": 21}, "source": null, "evidence": "Derived from M1 and M2: 50,198 - 39,159 = 11,039; 11,039 / 50,198 = 22%; $0.277 - $0.218 = $0.059; 0.059 / 0.277 = 21%. Single run per mode (n=1)."},
-    {"id": "E1", "statement": "One avoided duplicate payout of CLM-1011 equals the LLM cost of about 161,000 durable investigation runs.", "type": "estimate", "value": 161000, "source": null, "evidence": "Formula: $35,200 / $0.218 = 161,468, rounded down."},
-    {"id": "E2", "statement": "Wasted LLM spend avoided per year is small; the value is in payouts and rings, not tokens.", "type": "estimate", "value": "$590 per year at assumed inputs", "source": null, "evidence": "Formula: claims per year x crash rate x $0.059 = 1,000,000 x 1% x $0.059. Claim volume and crash rate are assumptions, not sourced."},
-    {"id": "E3", "statement": "Illustrative only, not a forecast: if ring detection recovered one-thousandth of US P&C fraud, that is $45M per year.", "type": "estimate", "value": "$45M per year", "source": null, "evidence": "Formula: 0.1% x $45B (S2). The 0.1% is an assumption."}
+    {
+      "id": "S1",
+      "statement": "Insurance fraud costs the US at least $308.6 billion a year.",
+      "type": "sourced",
+      "value": "$308.6B per year",
+      "source": {
+        "title": "The Impact of Insurance Fraud on the U.S. Economy",
+        "publisher": "Coalition Against Insurance Fraud / Colorado State University Global",
+        "year": 2022,
+        "url": "https://insurancefraud.org/wp-content/uploads/The-Impact-of-Insurance-Fraud-on-the-U.S.-Economy-Report-2022-8.26.2022.pdf"
+      },
+      "evidence": null
+    },
+    {
+      "id": "S2",
+      "statement": "Property and casualty insurance fraud is estimated at $45 billion a year.",
+      "type": "sourced",
+      "value": "$45B per year",
+      "source": {
+        "title": "The Impact of Insurance Fraud on the U.S. Economy",
+        "publisher": "Coalition Against Insurance Fraud / Colorado State University Global",
+        "year": 2022,
+        "url": "https://insurancefraud.org/wp-content/uploads/The-Impact-of-Insurance-Fraud-on-the-U.S.-Economy-Report-2022-8.26.2022.pdf"
+      },
+      "evidence": null
+    },
+    {
+      "id": "S3",
+      "statement": "Record-by-record fraud checks catch lone fraudsters but miss rings that share identifiers such as phones and addresses; graph traversal exposes them.",
+      "type": "sourced",
+      "value": null,
+      "source": {
+        "title": "Improving first-party bank fraud detection with graph databases",
+        "publisher": "Neo4j",
+        "year": 2016,
+        "url": "https://neo4j.com/blog/fraud-detection/first-party-bank-fraud-detection-graph-databases/"
+      },
+      "evidence": null
+    },
+    {
+      "id": "S4",
+      "statement": "Insurers ranked link/social network analysis among their two most likely anti-fraud technology investments (CAIF/SAS survey of 84 mostly P&C insurers).",
+      "type": "sourced",
+      "value": "top 2 of technologies considered",
+      "source": {
+        "title": "Background on: Insurance fraud",
+        "publisher": "Insurance Information Institute (citing Coalition Against Insurance Fraud / SAS survey)",
+        "year": 2019,
+        "url": "https://www.iii.org/article/background-on-insurance-fraud"
+      },
+      "evidence": null
+    },
+    {
+      "id": "S5",
+      "statement": "Dapr Workflow guarantees each activity executes at least once and recommends idempotent activity logic.",
+      "type": "sourced",
+      "value": "at-least-once",
+      "source": {
+        "title": "Workflow features and concepts",
+        "publisher": "Dapr",
+        "year": 2026,
+        "accessed": "2026-12-11",
+        "url": "https://docs.dapr.io/developing-applications/building-blocks/workflow/workflow-features-concepts/"
+      },
+      "evidence": null
+    },
+    {
+      "id": "S6",
+      "statement": "Amazon SQS standard queues can deliver a message more than once; AWS tells developers to design idempotent applications.",
+      "type": "sourced",
+      "value": "at-least-once",
+      "source": {
+        "title": "Amazon SQS at-least-once delivery",
+        "publisher": "Amazon Web Services",
+        "year": 2026,
+        "accessed": "2026-12-11",
+        "url": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues-at-least-once-delivery.html"
+      },
+      "evidence": null
+    },
+    {
+      "id": "S7",
+      "statement": "Stripe supports idempotency keys so a request can be retried without performing the same operation twice; v1 keys are removed after at least 24 hours.",
+      "type": "sourced",
+      "value": "24 h key retention (API v1)",
+      "source": {
+        "title": "Idempotent requests",
+        "publisher": "Stripe",
+        "year": 2026,
+        "accessed": "2026-12-11",
+        "url": "https://docs.stripe.com/api/idempotent_requests"
+      },
+      "evidence": null
+    },
+    {
+      "id": "S8",
+      "statement": "The Claude API returns 429 rate_limit_error, 504 timeout_error and 529 overloaded_error; the SDK retries connection errors, timeouts, 408, 409, 429 and 5xx by default.",
+      "type": "sourced",
+      "value": "429 / 504 / 529",
+      "source": {
+        "title": "Claude API errors",
+        "publisher": "Anthropic",
+        "year": 2026,
+        "accessed": "2026-12-11",
+        "url": "https://platform.claude.com/docs/en/api/errors"
+      },
+      "evidence": null
+    },
+    {
+      "id": "S9",
+      "statement": "Checkpoint-based agent frameworks (LangGraph, CrewAI, Google ADK) save state but do not automatically resume a crashed workflow; durable execution does.",
+      "type": "sourced",
+      "value": null,
+      "source": {
+        "title": "Checkpoints Are Not Durable Execution: Why LangGraph, CrewAI, Google ADK and Others Fall Short for Production Agent Workflows",
+        "publisher": "Diagrid (Yaron Schneider)",
+        "year": 2026,
+        "url": "https://www.diagrid.io/blog/checkpoints-are-not-durable-execution-why-langgraph-crewai-google-adk-and-others-fall-short-for-production-agent-workflows"
+      },
+      "evidence": null
+    },
+    {
+      "id": "S10",
+      "statement": "Gartner predicts over 40% of agentic AI projects will be canceled by the end of 2027 due to escalating costs, unclear business value or inadequate risk controls.",
+      "type": "sourced",
+      "value": ">40% by end of 2027",
+      "source": {
+        "title": "Gartner Predicts Over 40% of Agentic AI Projects Will Be Canceled by End of 2027",
+        "publisher": "Gartner",
+        "year": 2025,
+        "url": "https://www.gartner.com/en/newsroom/press-releases/2025-06-25-gartner-predicts-over-40-percent-of-agentic-ai-projects-will-be-canceled-by-end-of-2027"
+      },
+      "evidence": null
+    },
+    {
+      "id": "S11",
+      "statement": "The NAIC model bulletin (adopted Dec 4, 2023) asks insurers for a written AI program covering claim administration and payment and fraud detection, with governance, internal audit and documentation regulators may request in an examination.",
+      "type": "sourced",
+      "value": null,
+      "source": {
+        "title": "Model Bulletin: Use of Artificial Intelligence Systems by Insurers",
+        "publisher": "National Association of Insurance Commissioners",
+        "year": 2023,
+        "url": "https://content.naic.org/sites/default/files/inline-files/2023-12-4%20Model%20Bulletin_Adopted_0.pdf"
+      },
+      "evidence": null
+    },
+    {
+      "id": "S12",
+      "statement": "24 states had adopted the NAIC AI model bulletin as of March 2025.",
+      "type": "sourced",
+      "value": "24 states",
+      "source": {
+        "title": "Nearly Half of States Have Now Adopted NAIC Model Bulletin on Insurers' Use of AI",
+        "publisher": "Quarles & Brady LLP",
+        "year": 2025,
+        "url": "https://www.quarles.com/newsroom/publications/nearly-half-of-states-have-now-adopted-naic-model-bulletin-on-insurers-use-of-ai"
+      },
+      "evidence": null
+    },
+    {
+      "id": "S13",
+      "statement": "The EU AI Act lists AI for risk assessment and pricing of natural persons in life and health insurance as high-risk (Annex III 5(c)); claims fraud detection is not itself listed.",
+      "type": "sourced",
+      "value": null,
+      "source": {
+        "title": "EU AI Act Explorer: Annex III (Regulation (EU) 2024/1689)",
+        "publisher": "Future of Life Institute",
+        "year": 2024,
+        "url": "https://artificialintelligenceact.eu/annex/3/"
+      },
+      "evidence": null
+    },
+    {
+      "id": "M1",
+      "statement": "Durable run with the Relate ledger on: worker killed 8 s into investigate; 1 investigator turn of 31,778 tokens; whole run 39,159 tokens, $0.218; outcome denied and referred to SIU.",
+      "type": "measured",
+      "value": {
+        "investigator_turns": 1,
+        "investigation_tokens": 31778,
+        "run_tokens": 39159,
+        "run_cost_usd": 0.218
+      },
+      "source": null,
+      "evidence": "Workflow instance claim-CLM-1017-r1; Nasiko per-turn records (session ironclad-claim-CLM-1017-r1); Relate GET :7400/runs/claim-CLM-1017-r1/timeline shows attempt 2 with ledgerHit=true."
+    },
+    {
+      "id": "M2",
+      "statement": "Naive run with the ledger off, same claim and same crash: 2 investigator turns totalling 43,277 tokens; whole run 50,198 tokens, $0.277; same outcome.",
+      "type": "measured",
+      "value": {
+        "investigator_turns": 2,
+        "investigation_tokens": 43277,
+        "run_tokens": 50198,
+        "run_cost_usd": 0.277
+      },
+      "source": null,
+      "evidence": "Workflow instance claim-CLM-1017-n1; Nasiko per-turn records."
+    },
+    {
+      "id": "M3",
+      "statement": "On restart Diagrid replayed ingest_claim, intake and detect_ring from history without re-running them; its history shows each step scheduled and completed once.",
+      "type": "measured",
+      "value": null,
+      "source": null,
+      "evidence": "Diagrid console: https://catalyst.diagrid.io/workflows/ironclad-orchestrator/claim-CLM-1017-r1?project=default (requires project access)."
+    },
+    {
+      "id": "M4",
+      "statement": "Identity resolution exposes the ring: exact matching links 2 claims (score 0.17); after SAME_AS resolution of this claim's identities a 5-claim ring (score 0.83, $97,050 exposure); with every claim in the store resolved the same ring scores 0.97; look-alike decoys do not merge.",
+      "type": "measured",
+      "value": {
+        "exact": {
+          "claims": 2,
+          "score": 0.17
+        },
+        "resolved": {
+          "claims": 5,
+          "score": 0.83,
+          "exposure_usd": 97050
+        },
+        "resolvedWholeStore": {
+          "claims": 5,
+          "score": 0.97
+        }
+      },
+      "source": null,
+      "evidence": "POST :7400/admin/seed?reset=true&resolve=false; POST :7400/claims/CLM-1017/ring; POST :7400/claims/CLM-1017/resolve; POST :7400/claims/CLM-1017/ring (graph/app.py). Sample data is fictional."
+    },
+    {
+      "id": "M5",
+      "statement": "Claim CLM-1011 ($35,200): worker killed mid-investigation, restarted, run parked for adjuster approval, approved; Relate recorded exactly one payout.",
+      "type": "measured",
+      "value": {
+        "payout_records": 1,
+        "claim_amount_usd": 35200
+      },
+      "source": null,
+      "evidence": "Payout node MERGE (p:Payout {claimId:'CLM-1011'}) behind a uniqueness constraint; repeats increment duplicateAttempts. Payment API is simulated."
+    },
+    {
+      "id": "M6",
+      "statement": "The adjuster approval wait survives a hard kill and completes on approval; with no answer the escalation timer fires.",
+      "type": "measured",
+      "value": null,
+      "source": null,
+      "evidence": "Diagrid runs spike-kill-1 (kill while parked on wait_for_external_event, then approve) and spike-timeout-1 (timer branch)."
+    },
+    {
+      "id": "M7",
+      "statement": "On this crash, the ledger saved 11,039 tokens (22%) and $0.059 (21%) versus the naive run.",
+      "type": "measured",
+      "value": {
+        "tokens_saved": 11039,
+        "pct_tokens": 22,
+        "usd_saved": 0.059,
+        "pct_usd": 21
+      },
+      "source": null,
+      "evidence": "Derived from M1 and M2: 50,198 - 39,159 = 11,039; 11,039 / 50,198 = 22%; $0.277 - $0.218 = $0.059; 0.059 / 0.277 = 21%. Single run per mode (n=1)."
+    },
+    {
+      "id": "E1",
+      "statement": "One avoided duplicate payout of CLM-1011 equals the LLM cost of about 161,000 durable investigation runs.",
+      "type": "estimate",
+      "value": 161000,
+      "source": null,
+      "evidence": "Formula: $35,200 / $0.218 = 161,468, rounded down."
+    },
+    {
+      "id": "E2",
+      "statement": "Wasted LLM spend avoided per year is small; the value is in payouts and rings, not tokens.",
+      "type": "estimate",
+      "value": "$590 per year at assumed inputs",
+      "source": null,
+      "evidence": "Formula: claims per year x crash rate x $0.059 = 1,000,000 x 1% x $0.059. Claim volume and crash rate are assumptions, not sourced."
+    },
+    {
+      "id": "E3",
+      "statement": "Illustrative only, not a forecast: if ring detection recovered one-thousandth of US P&C fraud, that is $45M per year.",
+      "type": "estimate",
+      "value": "$45M per year",
+      "source": null,
+      "evidence": "Formula: 0.1% x $45B (S2). The 0.1% is an assumption."
+    }
   ],
   "limits": [
     "One run per mode (n=1).",
@@ -34,17 +296,93 @@
     "The graph service is the single Relate writer and is not killed in the demo."
   ],
   "sources": [
-    {"id": 1, "title": "The Impact of Insurance Fraud on the U.S. Economy", "publisher": "Coalition Against Insurance Fraud / Colorado State University Global", "year": 2022, "url": "https://insurancefraud.org/wp-content/uploads/The-Impact-of-Insurance-Fraud-on-the-U.S.-Economy-Report-2022-8.26.2022.pdf"},
-    {"id": 2, "title": "Improving first-party bank fraud detection with graph databases", "publisher": "Neo4j", "year": 2016, "url": "https://neo4j.com/blog/fraud-detection/first-party-bank-fraud-detection-graph-databases/"},
-    {"id": 3, "title": "Background on: Insurance fraud", "publisher": "Insurance Information Institute", "year": 2019, "url": "https://www.iii.org/article/background-on-insurance-fraud"},
-    {"id": 4, "title": "Workflow features and concepts", "publisher": "Dapr", "year": 2026, "accessed": "2026-12-11", "url": "https://docs.dapr.io/developing-applications/building-blocks/workflow/workflow-features-concepts/"},
-    {"id": 5, "title": "Amazon SQS at-least-once delivery", "publisher": "Amazon Web Services", "year": 2026, "accessed": "2026-12-11", "url": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues-at-least-once-delivery.html"},
-    {"id": 6, "title": "Idempotent requests", "publisher": "Stripe", "year": 2026, "accessed": "2026-12-11", "url": "https://docs.stripe.com/api/idempotent_requests"},
-    {"id": 7, "title": "Claude API errors", "publisher": "Anthropic", "year": 2026, "accessed": "2026-12-11", "url": "https://platform.claude.com/docs/en/api/errors"},
-    {"id": 8, "title": "Checkpoints Are Not Durable Execution", "publisher": "Diagrid", "year": 2026, "url": "https://www.diagrid.io/blog/checkpoints-are-not-durable-execution-why-langgraph-crewai-google-adk-and-others-fall-short-for-production-agent-workflows"},
-    {"id": 9, "title": "Gartner Predicts Over 40% of Agentic AI Projects Will Be Canceled by End of 2027", "publisher": "Gartner", "year": 2025, "url": "https://www.gartner.com/en/newsroom/press-releases/2025-06-25-gartner-predicts-over-40-percent-of-agentic-ai-projects-will-be-canceled-by-end-of-2027"},
-    {"id": 10, "title": "Model Bulletin: Use of Artificial Intelligence Systems by Insurers", "publisher": "National Association of Insurance Commissioners", "year": 2023, "url": "https://content.naic.org/sites/default/files/inline-files/2023-12-4%20Model%20Bulletin_Adopted_0.pdf"},
-    {"id": 11, "title": "Nearly Half of States Have Now Adopted NAIC Model Bulletin on Insurers' Use of AI", "publisher": "Quarles & Brady LLP", "year": 2025, "url": "https://www.quarles.com/newsroom/publications/nearly-half-of-states-have-now-adopted-naic-model-bulletin-on-insurers-use-of-ai"},
-    {"id": 12, "title": "EU AI Act Explorer: Annex III", "publisher": "Future of Life Institute", "year": 2024, "url": "https://artificialintelligenceact.eu/annex/3/"}
+    {
+      "id": 1,
+      "title": "The Impact of Insurance Fraud on the U.S. Economy",
+      "publisher": "Coalition Against Insurance Fraud / Colorado State University Global",
+      "year": 2022,
+      "url": "https://insurancefraud.org/wp-content/uploads/The-Impact-of-Insurance-Fraud-on-the-U.S.-Economy-Report-2022-8.26.2022.pdf"
+    },
+    {
+      "id": 2,
+      "title": "Improving first-party bank fraud detection with graph databases",
+      "publisher": "Neo4j",
+      "year": 2016,
+      "url": "https://neo4j.com/blog/fraud-detection/first-party-bank-fraud-detection-graph-databases/"
+    },
+    {
+      "id": 3,
+      "title": "Background on: Insurance fraud",
+      "publisher": "Insurance Information Institute",
+      "year": 2019,
+      "url": "https://www.iii.org/article/background-on-insurance-fraud"
+    },
+    {
+      "id": 4,
+      "title": "Workflow features and concepts",
+      "publisher": "Dapr",
+      "year": 2026,
+      "accessed": "2026-12-11",
+      "url": "https://docs.dapr.io/developing-applications/building-blocks/workflow/workflow-features-concepts/"
+    },
+    {
+      "id": 5,
+      "title": "Amazon SQS at-least-once delivery",
+      "publisher": "Amazon Web Services",
+      "year": 2026,
+      "accessed": "2026-12-11",
+      "url": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues-at-least-once-delivery.html"
+    },
+    {
+      "id": 6,
+      "title": "Idempotent requests",
+      "publisher": "Stripe",
+      "year": 2026,
+      "accessed": "2026-12-11",
+      "url": "https://docs.stripe.com/api/idempotent_requests"
+    },
+    {
+      "id": 7,
+      "title": "Claude API errors",
+      "publisher": "Anthropic",
+      "year": 2026,
+      "accessed": "2026-12-11",
+      "url": "https://platform.claude.com/docs/en/api/errors"
+    },
+    {
+      "id": 8,
+      "title": "Checkpoints Are Not Durable Execution",
+      "publisher": "Diagrid",
+      "year": 2026,
+      "url": "https://www.diagrid.io/blog/checkpoints-are-not-durable-execution-why-langgraph-crewai-google-adk-and-others-fall-short-for-production-agent-workflows"
+    },
+    {
+      "id": 9,
+      "title": "Gartner Predicts Over 40% of Agentic AI Projects Will Be Canceled by End of 2027",
+      "publisher": "Gartner",
+      "year": 2025,
+      "url": "https://www.gartner.com/en/newsroom/press-releases/2025-06-25-gartner-predicts-over-40-percent-of-agentic-ai-projects-will-be-canceled-by-end-of-2027"
+    },
+    {
+      "id": 10,
+      "title": "Model Bulletin: Use of Artificial Intelligence Systems by Insurers",
+      "publisher": "National Association of Insurance Commissioners",
+      "year": 2023,
+      "url": "https://content.naic.org/sites/default/files/inline-files/2023-12-4%20Model%20Bulletin_Adopted_0.pdf"
+    },
+    {
+      "id": 11,
+      "title": "Nearly Half of States Have Now Adopted NAIC Model Bulletin on Insurers' Use of AI",
+      "publisher": "Quarles & Brady LLP",
+      "year": 2025,
+      "url": "https://www.quarles.com/newsroom/publications/nearly-half-of-states-have-now-adopted-naic-model-bulletin-on-insurers-use-of-ai"
+    },
+    {
+      "id": 12,
+      "title": "EU AI Act Explorer: Annex III",
+      "publisher": "Future of Life Institute",
+      "year": 2024,
+      "url": "https://artificialintelligenceact.eu/annex/3/"
+    }
   ]
 }

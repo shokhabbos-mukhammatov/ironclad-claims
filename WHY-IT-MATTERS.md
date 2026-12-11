@@ -20,7 +20,7 @@
 
 | # | Mechanism | Our proof [M] |
 |---|---|---|
-| P2 | Relate by Neo4j links near-duplicate people, phones, IBANs, shops and addresses (`SAME_AS`), then searches multi-hop | `CLM-1017`: exact match **2 claims, score 0.17**; resolved **5-claim ring, 0.97, $97,050 exposure**; look-alike decoys don't merge |
+| P2 | Relate by Neo4j links near-duplicate people, phones, IBANs, shops and addresses (`SAME_AS`), then searches multi-hop | `CLM-1017`: exact match **2 claims, score 0.17**; resolved **5-claim ring, score 0.83, $97,050 exposure** (0.97 once every claim's identities are resolved); look-alike decoys don't merge |
 | P5 | One Diagrid workflow per claim, caller-chosen instance id; finished steps replay from history | `claim-CLM-1017-r1`: worker killed 8 s into `investigate`; same instance resumed; Diagrid history shows each step scheduled and completed **once** |
 | P4 | Relate step ledger keyed `<wf>:investigate`; the agent finishes in Nasiko and saves its result; the re-executed step reuses it | Durable `claim-CLM-1017-r1`: **1** investigator turn (31,778 tokens); run **39,159 tokens, $0.218**. Naive `claim-CLM-1017-n1`: **2** turns (43,277); run **50,198 tokens, $0.277**. Per Nasiko |
 | P3 | `MERGE (p:Payout {claimId})` + uniqueness constraint; a repeat increments `duplicateAttempts` | `CLM-1011` ($35,200): killed, resumed, approved, **exactly 1** payout record |

@@ -70,6 +70,23 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
       });
   }, [opts.forceMock]);
 
+  // A fallback simulation is a stop-gap, never the stage: keep probing and go live the moment :7400 answers.
+  useEffect(() => {
+    if (!fallback) return;
+    const id = setInterval(
+      () =>
+        getJson(`${GRAPH}/health`, { timeoutMs: 3000 })
+          .then(() => {
+            setSnap(EMPTY(wf, "live"));
+            setFallback(false);
+            setPhase("live");
+          })
+          .catch(() => {}),
+      5000,
+    );
+    return () => clearInterval(id);
+  }, [fallback, wf]);
+
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 200);
     return () => clearInterval(id);

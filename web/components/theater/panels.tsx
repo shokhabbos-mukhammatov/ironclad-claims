@@ -66,7 +66,7 @@ export function Receipts({
               {diagrid?.status ?? "orchestrator unreachable"}
             </span>
             {diagrid && !diagrid.reachable && <span className="text-[0.78rem] text-red-300">last known · worker down</span>}
-            <LinkOut href={diagridHref} className="ml-auto bg-sky-400/10 text-sky-200 ring-1 ring-sky-300/30">
+            <LinkOut href={diagridHref} className="ml-auto bg-brand/10 text-brand-soft ring-1 ring-brand/30">
               step history in Diagrid console
             </LinkOut>
           </div>
@@ -356,6 +356,7 @@ function Bar({ label, value, max, cls, extra }: { label: string; value: number; 
 }
 
 // ---------- Approval card ----------
+// Orchestrator default (IRONCLAD_APPROVAL_TIMEOUT_S=600); the theater passes the live value when /health reports it.
 const GATE_TIMEOUT = 10 * 60 * 1000;
 
 export function ApprovalCard({
@@ -366,6 +367,7 @@ export function ApprovalCard({
   recommendation,
   amount,
   onDecide,
+  timeoutMs = GATE_TIMEOUT,
 }: {
   d: Derived;
   now: number;
@@ -374,12 +376,13 @@ export function ApprovalCard({
   recommendation: { recommendation?: string; rationale?: string; confidence?: number } | null;
   amount: number | null;
   onDecide: (approved: boolean) => Promise<void>;
+  timeoutMs?: number;
 }) {
   const [busy, setBusy] = useState(false);
   // The wait segment is Diagrid's wait_for_external_event after the instant adjuster_gate activity.
   const wait = [...d.lanes.find((l) => l.step === "adjuster_gate")!.segments].reverse().find((s) => s.kind === "waiting");
   if (!wait) return null;
-  const left = GATE_TIMEOUT - (now - wait.start);
+  const left = timeoutMs - (now - wait.start);
 
   if (!wait.live) {
     return (

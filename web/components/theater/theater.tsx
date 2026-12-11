@@ -1,17 +1,19 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUpRight, ChevronLeft, RotateCcw, ServerCrash } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, Network, RotateCcw, ScanSearch, ServerCrash } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { NASIKO, diagridUrl } from "@/lib/api";
+import { NASIKO, ORCH, diagridUrl, getJson, post } from "@/lib/api";
 import { fmtDur } from "@/lib/derive";
 import { useRun } from "@/lib/use-run";
 import type { LedgerEntry, Mode } from "@/lib/types";
-import { Brand, Dot, Pill, money } from "@/components/ui-bits";
+import { Brand, Dot, MockBanner, Pill, money } from "@/components/ui-bits";
 import { Timeline } from "./timeline";
 import { CaseGraph } from "./case-graph";
 import { ApprovalCard, ChaosPanel, CostLedger, Receipts, SavingsHero } from "./panels";
+import { VerifyPanel } from "./verify";
 
 function investigatorResult(ledger: LedgerEntry[], wf: string) {
   try {
@@ -28,7 +30,15 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
     mode: modeParam,
     claimId: claimParam,
   });
+  const router = useRouter();
   const [toast, setToast] = useState<string | null>(null);
+  // Approval timeout as the running orchestrator is configured (scenarios shorten it), when /health reports it.
+  const [gateMs, setGateMs] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    getJson<{ approvalTimeoutS?: number }>(`${ORCH}/health`, { timeoutMs: 2000 })
+      .then((h) => h?.approvalTimeoutS && setGateMs(h.approvalTimeoutS * 1000))
+      .catch(() => {});
+  }, []);
   const say = async (p: Promise<string>) => {
     const msg = await p;
     setToast(msg);
@@ -44,12 +54,32 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
   const dg = snap.diagrid;
   const dgStatus = dg?.status ?? (phase === "probing" ? "…" : "unreachable");
   const claim = snap.claim;
+  const ringClaim = !!claim?.flagged || (snap.ring?.members.length ?? 0) > 1;
+  // Starts a real parent workflow (one child per ring member) on the orchestrator; mock pages open the simulated sweep.
+  const sweep = async () => {
+    const id = claim?.id ?? claimId;
+    if (!id) return;
+    if (phase === "mock") return router.push(`/sweeps/sweep-${id}-mock?mock=1&claim=${encodeURIComponent(id)}`);
+    try {
+      const r = await post<{ wf?: string }>(`${ORCH}/claims/${encodeURIComponent(id)}/sweep`, {}, 8000);
+      if (!r?.wf) throw new Error("orchestrator returned no wf");
+      router.push(`/sweeps/${encodeURIComponent(r.wf)}?claim=${encodeURIComponent(id)}`);
+    } catch (e) {
+      say(Promise.resolve(`Could not start the ring sweep: ${(e as Error).message}`));
+    }
+  };
   const resumedAt = lastCrash?.restartAt != null ? d.lanes.find((l) => l.segments.some((s) => s.start >= lastCrash.restartAt! && s.kind !== "replayed"))?.step : null;
 
   return (
     <main className="min-h-screen pb-10">
       {/* top bar */}
       <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-canvas/85 backdrop-blur-md">
+        {phase === "mock" && (
+          <MockBanner
+            reason={fallback ? "Graph service :7400 unreachable — re-checking every 5 s, switches to live by itself." : "?mock=1 in the address bar."}
+            liveHref={fallback ? undefined : `/runs/${encodeURIComponent(wf)}${claimId ? `?claim=${encodeURIComponent(claimId)}` : ""}`}
+          />
+        )}
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-5 py-3">
           <Brand />
           <Link href={phase === "mock" ? "/?mock=1" : "/"} className="flex items-center gap-1 rounded text-[0.85rem] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none">
@@ -105,9 +135,25 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
               href={diagridUrl(wf)}
               target="_blank"
               rel="noreferrer"
-              className="flex items-center gap-1.5 rounded-md border border-sky-300/40 bg-sky-400/15 px-3 py-1.5 text-[0.85rem] font-semibold text-sky-100 hover:bg-sky-400/25 focus-visible:ring-2 focus-visible:ring-ring outline-none"
+              className="flex items-center gap-1.5 rounded-md border border-brand/40 bg-brand/15 px-3 py-1.5 text-[0.85rem] font-semibold text-brand-soft hover:bg-brand/25 focus-visible:ring-2 focus-visible:ring-ring outline-none"
             >
               Open run in Diagrid console <ArrowUpRight className="size-4" aria-hidden />
+            </a>
+            {ringClaim && (
+              <button
+                type="button"
+                onClick={sweep}
+                className="flex items-center gap-1.5 rounded-md border border-fraud/50 bg-fraud/15 px-3 py-1.5 text-[0.85rem] font-semibold text-fuchsia-100 outline-none hover:bg-fraud/25 focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label={`Sweep the ring: investigate every claim in ${claim?.id ?? claimId}'s ring in parallel`}
+              >
+                <Network className="size-4" aria-hidden /> Sweep the ring
+              </button>
+            )}
+            <a
+              href="#verify"
+              className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1.5 text-[0.8rem] text-slate-300 outline-none hover:bg-white/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ScanSearch className="size-3.5" aria-hidden /> Verify
             </a>
             <a
               href={snap.nasiko?.sessionUrl ?? NASIKO}
@@ -188,6 +234,7 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
             recommendation={investigatorResult(snap.ledger, wf)}
             amount={claim?.amount ?? null}
             onDecide={(ok) => say(actions.decide(ok))}
+            timeoutMs={gateMs}
           />
           <CostLedger d={d} base={baselineDerived} baseRecorded={!!snap.baseline?.recorded} mode={mode} payout={snap.payout} />
           <ChaosPanel
@@ -208,6 +255,9 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
         </div>
         <div className="col-span-12 2xl:col-span-5">
           <Receipts d={d} diagrid={dg} diagridHref={diagridUrl(wf)} nasiko={snap.nasiko} />
+        </div>
+        <div className="col-span-12">
+          <VerifyPanel wf={wf} mode={mode} claimId={claim?.id ?? claimId} d={d} diagrid={dg} nasiko={snap.nasiko} mock={phase === "mock"} />
         </div>
       </div>
 

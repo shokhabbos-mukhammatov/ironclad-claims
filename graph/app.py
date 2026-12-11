@@ -497,7 +497,8 @@ def _level(score: float) -> str:
     return "high" if score >= 0.7 else "medium" if score >= FLAG_AT else "low" if score > 0 else "none"
 
 
-def _ring(claim_id: str) -> dict:
+def _ring(claim_id: str, write: bool = True) -> dict:
+    """Ring detection. write=False computes the same answer without recording flagged/ringScore."""
     need_claim(claim_id)
     ex_members, ex_links = _ring_scan(claim_id, resolved=False)
     members, links = _ring_scan(claim_id, resolved=True)
@@ -507,7 +508,8 @@ def _ring(claim_id: str) -> dict:
     before = {"unresolvedScore": ex_score, "unresolvedLevel": _level(ex_score),
               "unresolvedMembers": [claim_id, *ex_others] if ex_others else []}
     if not others:
-        q("MATCH (c:Claim {id: $id}) SET c.flagged = false, c.ringScore = 0.0", id=claim_id)
+        if write:
+            q("MATCH (c:Claim {id: $id}) SET c.flagged = false, c.ringScore = 0.0", id=claim_id)
         return {"claimId": claim_id, "members": [], "links": [], "shared": [], "score": 0.0, "level": "none",
                 "totalAmount": 0, "resolvedLinks": 0, **before,
                 "explanation": f"No other claim shares a phone, address, repair shop, bank account or claimant "
@@ -515,8 +517,9 @@ def _ring(claim_id: str) -> dict:
                                f"(searched {MAX_DEGREES} degrees out)."}
     level = _level(score)
     total = q("MATCH (c:Claim) WHERE c.id IN $ids RETURN sum(c.amount) AS t", ids=sorted(members))[0]["t"]
-    q("MATCH (c:Claim) WHERE c.id IN $ids SET c.flagged = $f, c.ringScore = $s",
-      ids=sorted(members), f=score >= FLAG_AT, s=score)
+    if write:
+        q("MATCH (c:Claim) WHERE c.id IN $ids SET c.flagged = $f, c.ringScore = $s",
+          ids=sorted(members), f=score >= FLAG_AT, s=score)
 
     def describe(e: dict) -> str:
         variants, shown = sorted(e["variants"]), f"'{_display(e, claim_id)}'"
@@ -546,6 +549,12 @@ async def detect_ring(claim_id: str):
     result = await db(_ring, claim_id)
     publish("ring", result)
     return result
+
+
+@app.get("/claims/{claim_id}/ring")
+async def read_ring(claim_id: str):
+    """Read-only ring view for the UI: same answer as POST, writes nothing, broadcasts nothing."""
+    return await db(_ring, claim_id, False)
 
 
 # ---------------------------------------------------------------- precedents

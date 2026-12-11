@@ -453,7 +453,7 @@ def chaos_rate_limit(body: RateLimit):
 @app.get("/")
 @app.get("/health")
 def health():
-    return {"ok": True, "pid": PID, "agents": AGENTS_MODE}
+    return {"ok": True, "pid": PID, "agents": AGENTS_MODE, "approvalTimeoutS": APPROVAL_TIMEOUT.total_seconds()}
 
 
 if __name__ == "__main__":

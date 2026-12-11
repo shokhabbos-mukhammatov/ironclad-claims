@@ -5,6 +5,9 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  /* Accent (links, primary actions, brand mark): swap these two for a re-theme. Status colours below keep their meaning. */
+  --color-brand: #7dd3fc;
+  --color-brand-soft: #e0f2fe;
   --color-ok: #34d399;
   --color-run: #fbbf24;
   --color-crash: #ef4444;
@@ -169,6 +172,9 @@ body {
 .ghost-bar {
   border: 1.5px dashed rgb(203 213 225 / 0.75);
   background-image: repeating-linear-gradient(-45deg, rgb(203 213 225 / 0.16) 0 4px, transparent 4px 8px);
+}
+.mock-stripes {
+  background: repeating-linear-gradient(-45deg, #fbbf24 0 14px, #f59e0b 14px 28px);
 }
 .dot-grid {
   background-image: radial-gradient(rgb(255 255 255 / 0.06) 1px, transparent 1px);

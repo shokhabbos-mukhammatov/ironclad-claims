@@ -12,6 +12,8 @@ function fit(fg: ForceGraphMethods<N, L>) {
 }
 
 const EMPTY = { nodes: [] as N[], links: [] as L[] };
+// Never smaller than ~7px on screen, however far the fit zooms out.
+const radius = (n: N, scale: number) => Math.max((RADIUS[n.label] ?? 4.5) * (n.main ? 1.45 : 1), (n.main ? 11 : 7) / scale);
 
 // Pull nodes toward the origin, harder vertically, so the layout fills a wide panel instead of a long chain.
 function gravity(kx: number, ky: number) {
@@ -30,7 +32,6 @@ const linkColor = (l: LinkObject<N, L>) =>
 const linkWidth = (l: LinkObject<N, L>) => ((l as L).same ? 1.8 : (l as L).ring ? 2 : 1);
 const linkDash = (l: LinkObject<N, L>) => ((l as L).same ? [4, 3] : null);
 const particles = (l: LinkObject<N, L>) => ((l as L).ring && !(l as L).same ? 2 : 0);
-const sameAsMode = (l: LinkObject<N, L>) => ((l as L).same ? "after" : undefined);
 // Evidence sits in a tight halo around its claim so the ring keeps the room; SAME_AS variants sit together.
 const linkDistance = (l: L) => (l.same ? 26 : l.type === "ABOUT" || l.type === "BASED_ON" ? 24 : 58);
 const charge = (n: N) => (n.label === "Evidence" ? -40 : -320);
@@ -60,33 +61,12 @@ function GraphCanvas({ data, w, h, font }: { data: { nodes: N[]; links: L[] }; w
     if (!fg || !ready) return;
     const t = setTimeout(() => fit(fg), 600);
     return () => clearTimeout(t);
-  }, [data, ready]);
+  }, [data, ready, w, h]);
 
   const onEngineStop = useCallback(() => fgRef.current && fit(fgRef.current), []);
-  const sameAsLabel = useCallback(
-    (l: LinkObject<N, L>, ctx: CanvasRenderingContext2D, scale: number) => {
-      const a = l.source as N;
-      const b = l.target as N;
-      if (a.x == null || b.x == null) return;
-      ctx.save();
-      ctx.font = `600 ${Math.max(11 / scale, 2)}px ${font}`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillStyle = "rgba(7,9,12,0.8)";
-      const x = (a.x + b.x) / 2;
-      const y = ((a.y ?? 0) + (b.y ?? 0)) / 2;
-      const w = ctx.measureText("same as").width + 4 / scale;
-      ctx.fillRect(x - w / 2, y - 6 / scale, w, 12 / scale);
-      ctx.fillStyle = "#f8fafc";
-      ctx.fillText("same as", x, y);
-      ctx.restore();
-    },
-    [font],
-  );
   const paint = useCallback(
     (n: NodeObject<N>, ctx: CanvasRenderingContext2D, scale: number) => {
-      // Never smaller than ~7px on screen, however far the fit zooms out.
-      const r = Math.max((RADIUS[n.label] ?? 4.5) * (n.main ? 1.45 : 1), (n.main ? 11 : 7) / scale);
+      const r = radius(n, scale);
       const x = n.x ?? 0;
       const y = n.y ?? 0;
       ctx.save();
@@ -124,15 +104,96 @@ function GraphCanvas({ data, w, h, font }: { data: { nodes: N[]; links: L[] }; w
         ctx.lineWidth = 1;
         ctx.stroke();
       }
-      ctx.font = `${n.main ? 600 : 500} ${Math.max(11 / scale, 2.2)}px ${font}`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "top";
-      ctx.fillStyle = n.ring ? "#f5d0fe" : n.main ? "#f8fafc" : "rgba(203,213,225,0.85)";
-      // Evidence captions only when zoomed in: they cluster around the claim and bury the ring labels.
-      if (n.label !== "Evidence" || scale > 2.2) ctx.fillText(n.caption.length > 22 ? `${n.caption.slice(0, 21)}…` : n.caption, x, y + r + 2.5);
       ctx.restore();
     },
-    [font],
+    [],
+  );
+
+  // Labels: drawn after all nodes, most important first, each only where it overlaps no other label or node
+  // (the dense 40+ node ring was unreadable). Hovering a node always labels it and its neighbours.
+  const hover = useRef<{ id: string | null; near: Set<string> }>({ id: null, near: new Set() });
+  const onHover = useCallback(
+    (n: NodeObject<N> | null) => {
+      const near = new Set<string>();
+      if (n)
+        for (const l of data.links) {
+          const a = typeof l.source === "object" ? l.source.id : l.source;
+          const b = typeof l.target === "object" ? l.target.id : l.target;
+          if (a === n.id) near.add(b);
+          if (b === n.id) near.add(a);
+        }
+      hover.current = { id: n?.id ?? null, near };
+    },
+    [data],
+  );
+  const labels = useCallback(
+    (ctx: CanvasRenderingContext2D, scale: number) => {
+      const { id: hid, near } = hover.current;
+      const rank = (n: N) =>
+        n.id === hid ? 0 : n.main ? 1 : near.has(n.id) ? 2 : n.label === "Claim" ? (n.ring ? 3 : 4) : n.ring ? 5 : n.label === "Evidence" ? 9 : 6;
+      const nodes = data.nodes.filter((n) => n.x != null && (n.label !== "Evidence" || scale > 2.2 || near.has(n.id) || n.id === hid));
+      const discs = nodes.map((n) => ({ x: n.x!, y: n.y!, r: radius(n, scale) }));
+      const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+      const pad = 2 / scale;
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const n of [...nodes].sort((a, b) => rank(a) - rank(b))) {
+        const focus = n.id === hid || near.has(n.id);
+        const px = (n.main || n.id === hid ? 12.5 : 11) / scale;
+        ctx.font = `${n.main || n.id === hid ? 650 : 500} ${px}px ${font}`;
+        const text = n.caption.length > 24 && n.id !== hid ? `${n.caption.slice(0, 23)}…` : n.caption;
+        const w = ctx.measureText(text).width;
+        const r = radius(n, scale);
+        // below, above, right, left of the node
+        const spots = [
+          [n.x!, n.y! + r + pad + px / 2],
+          [n.x!, n.y! - r - pad - px / 2],
+          [n.x! + r + pad + w / 2, n.y!],
+          [n.x! - r - pad - w / 2, n.y!],
+        ];
+        const fit = spots
+          .map(([x, y]) => ({ x, y, x0: x - w / 2 - pad, y0: y - px / 2 - pad, x1: x + w / 2 + pad, y1: y + px / 2 + pad }))
+          .find(
+            (b) =>
+              (focus && n.id === hid) ||
+              (!placed.some((o) => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0) &&
+                !discs.some((d) => d.x !== n.x && d.x + d.r > b.x0 && d.x - d.r < b.x1 && d.y + d.r > b.y0 && d.y - d.r < b.y1)),
+          );
+        if (!fit) continue; // no free spot: hover the node to read it
+        placed.push(fit);
+        if (focus) {
+          ctx.fillStyle = "rgba(7,9,12,0.88)";
+          ctx.fillRect(fit.x0, fit.y0, fit.x1 - fit.x0, fit.y1 - fit.y0);
+        } else {
+          ctx.lineWidth = 3 / scale;
+          ctx.strokeStyle = "rgba(7,9,12,0.85)";
+          ctx.strokeText(text, fit.x, fit.y);
+        }
+        ctx.fillStyle = n.ring ? "#f5d0fe" : n.main || focus ? "#f8fafc" : "rgba(203,213,225,0.9)";
+        ctx.fillText(text, fit.x, fit.y);
+      }
+      // "same as" captions on identity-resolution edges, last, only where they collide with nothing.
+      ctx.font = `600 ${10 / scale}px ${font}`;
+      for (const l of data.links) {
+        const a = l.source as N;
+        const b = l.target as N;
+        if (!l.same || a.x == null || b.x == null) continue;
+        const x = (a.x + b.x) / 2;
+        const y = ((a.y ?? 0) + (b.y ?? 0)) / 2;
+        const w = ctx.measureText("same as").width / 2 + pad;
+        const box = { x0: x - w, y0: y - 6 / scale, x1: x + w, y1: y + 6 / scale };
+        if (placed.some((o) => box.x0 < o.x1 && box.x1 > o.x0 && box.y0 < o.y1 && box.y1 > o.y0)) continue;
+        if (discs.some((d) => d.x + d.r > box.x0 && d.x - d.r < box.x1 && d.y + d.r > box.y0 && d.y - d.r < box.y1)) continue;
+        placed.push(box);
+        ctx.fillStyle = "rgba(7,9,12,0.85)";
+        ctx.fillRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillText("same as", x, y);
+      }
+      ctx.restore();
+    },
+    [data, font],
   );
 
   return (
@@ -150,13 +211,13 @@ function GraphCanvas({ data, w, h, font }: { data: { nodes: N[]; links: L[] }; w
       linkColor={linkColor}
       linkWidth={linkWidth}
       linkLineDash={linkDash}
-      linkCanvasObjectMode={sameAsMode}
-      linkCanvasObject={sameAsLabel}
       linkDirectionalParticles={particles}
       linkDirectionalParticleWidth={2.5}
       linkDirectionalParticleColor={particleColor}
       nodeLabel={nodeLabel}
       nodeCanvasObject={paint}
+      onNodeHover={onHover}
+      onRenderFramePost={labels}
       nodePointerAreaPaint={pointerArea}
     />
   );

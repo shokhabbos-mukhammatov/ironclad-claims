@@ -57,6 +57,9 @@ function label(s: Segment): string {
   }
 }
 
+// Fallback labels for bars squeezed between neighbours (narrow screens, short runs).
+const SHORT: Partial<Record<SegKind, string>> = { ledger: "ledger hit", interrupted: "killed", replayed: "replayed", reexec: "re-exec", duplicate: "ran again" };
+
 const LEGEND: [string, string][] = [
   ["bg-ok", "done"],
   ["bg-run bar-live", "running"],
@@ -89,6 +92,15 @@ export function Timeline({ d, now, live }: { d: Derived; now: number; live: bool
 
   const span = d.t1 - d.t0;
   const pct = (t: number) => ((t - d.t0) / span) * 100;
+  // RESUMED chip: in the axis row next to the CRASH chip when they cannot touch (CRASH extends left of its line past
+  // 22%, RESUMED right of its line below 80%), else at the bottom of the track, where it can cover a late bar's label.
+  const resumedSpot = (crashAt: number, backAt: number) => {
+    const gapPx = ((pct(backAt) - pct(crashAt)) / 100) * w;
+    const crashRight = pct(crashAt) <= 22;
+    const backLeft = pct(backAt) > 80;
+    const clear = crashRight ? !backLeft && gapPx > 240 : !backLeft || gapPx > 170;
+    return cn(clear ? "top-0" : "bottom-1", backLeft && "-translate-x-full");
+  };
 
   return (
     <Panel
@@ -173,20 +185,23 @@ export function Timeline({ d, now, live }: { d: Derived; now: number; live: bool
               {l.segments.map((s) => {
                 const left = pct(s.start);
                 const width = Math.max(pct(s.end) - left, 0.45);
-                const text = label(s);
                 const px = (width / 100) * w;
-                const labelPx = text.length * 7.6 + (s.attempt > 1 ? 36 : 20);
-                const inside = px > labelPx;
                 // Outside labels go right of the bar (left of it near the track's right edge), switch sides when the
-                // neighbouring bar leaves no room, and yield when neither side has room (e.g. the instant
-                // adjuster_gate activity right before its wait).
+                // neighbouring bar leaves no room, fall back to a short label, and yield when neither side has room
+                // (e.g. the instant adjuster_gate activity right before its wait).
                 const room = (fromPct: number, toPct: number) => ((toPct - fromPct) / 100) * w;
-                const blockedLeft = left < (labelPx / w) * 100 || l.segments.some((o) => o !== s && o.end <= s.start + 1 && room(pct(o.end), left) < labelPx);
-                const blockedRight =
-                  left + width + (labelPx / w) * 100 > 100 ||
-                  l.segments.some((o) => o !== s && o.start >= s.end - 1 && room(left + width, pct(o.start)) < labelPx);
+                const fits = (t: string) => {
+                  const labelPx = t.length * 7.6 + (s.attempt > 1 ? 36 : 20);
+                  const blockedLeft = left < (labelPx / w) * 100 || l.segments.some((o) => o !== s && o.end <= s.start + 1 && room(pct(o.end), left) < labelPx);
+                  const blockedRight =
+                    left + width + (labelPx / w) * 100 > 100 ||
+                    l.segments.some((o) => o !== s && o.start >= s.end - 1 && room(left + width, pct(o.start)) < labelPx);
+                  const inside = px > labelPx;
+                  return { text: t, inside, blockedLeft, blockedRight, crowded: !inside && blockedLeft && blockedRight };
+                };
+                const full = fits(label(s));
+                const { text, inside, blockedLeft, blockedRight, crowded } = full.crowded && SHORT[s.kind] ? fits(SHORT[s.kind]!) : full;
                 const placeLeft = left + width > 72 ? !blockedLeft || blockedRight : blockedRight && !blockedLeft;
-                const crowded = !inside && blockedLeft && blockedRight;
                 return (
                   <motion.div
                     key={s.key}
@@ -251,8 +266,7 @@ export function Timeline({ d, now, live }: { d: Derived; now: number; live: bool
                       <div
                         className={cn(
                           "absolute z-10 flex items-center gap-1.5 rounded-md whitespace-nowrap bg-ok px-2 py-1 text-[0.75rem] font-bold tracking-wide text-emerald-950 shadow-lg",
-                          // bottom of the track: never collides with the CRASH chip at the top
-                          pct(c.restartAt) > 80 ? "bottom-1 -translate-x-full" : "bottom-1",
+                          resumedSpot(c.at, c.restartAt),
                         )}
                         style={{ left: `calc(${pct(c.restartAt)}% ${pct(c.restartAt) > 80 ? "-" : "+"} 4px)` }}
                       >

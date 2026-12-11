@@ -63,8 +63,8 @@ export function Dot({ tone, pulse }: { tone: "ok" | "crash" | "run" | "muted"; p
 export function Brand() {
   return (
     <Link href="/" className="flex items-center gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="Ironclad Claims home">
-      <span className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-sky-400/25 to-emerald-400/20 ring-1 ring-white/15">
-        <ShieldCheck className="size-[18px] text-sky-200" aria-hidden />
+      <span className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-brand/25 to-emerald-400/20 ring-1 ring-white/15">
+        <ShieldCheck className="size-[18px] text-brand-soft" aria-hidden />
       </span>
       <span className="text-[1.05rem] font-semibold tracking-tight">
         Ironclad <span className="text-muted-foreground font-normal">Claims</span>
@@ -74,3 +74,22 @@ export function Brand() {
 }
 
 export const money = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
+
+/** Impossible-to-miss strip for simulated data: nothing on screen may pass for a real run on stage. */
+export function MockBanner({ reason, liveHref }: { reason: string; liveHref?: string }) {
+  return (
+    // Render it inside the page's sticky header so it never scrolls away.
+    <div className="mock-stripes border-b-2 border-amber-300 text-amber-950" role="alert" data-testid="mock-banner">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-2">
+        <span className="rounded bg-amber-950 px-2 py-0.5 text-[0.85rem] font-black tracking-[0.18em] text-amber-200">SIMULATED</span>
+        <span className="text-[1rem] font-bold">Mock data in the browser — not a real run.</span>
+        <span className="text-[0.9rem] font-medium">{reason}</span>
+        {liveHref && (
+          <Link href={liveHref} className="ml-auto rounded-md bg-amber-950 px-3 py-1 text-[0.85rem] font-semibold text-amber-100 outline-none hover:bg-amber-900 focus-visible:ring-2 focus-visible:ring-ring">
+            Switch to live
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -3,24 +3,197 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { ArrowRight, Loader2, Network, PlayCircle, ShieldAlert } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Loader2, Network, PlayCircle, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GRAPH, ORCH, getJson, normClaim, normRun, post } from "@/lib/api";
+import { fmtTok } from "@/lib/derive";
 import { MOCK_CLAIMS } from "@/lib/mock";
+import { loadProofs, type Proofs } from "@/lib/proof";
 import type { ClaimSummary, Mode, Run } from "@/lib/types";
-import { Brand, Dot, Panel, Pill, money } from "@/components/ui-bits";
+import { cn } from "@/lib/utils";
+import { Brand, Dot, MockBanner, Panel, Pill, money } from "@/components/ui-bits";
 
-type Health = "checking" | "up" | "down";
+const REPO = "https://github.com/shokhabbos-mukhammatov/ironclad-claims/blob/main";
+type State = "checking" | "ok" | "warn" | "down";
+type Check = { label: string; state: State; detail: string };
+type Sweep = { wf: string; claimId: string; startedAt: number };
+const TONE: Record<State, "ok" | "run" | "crash" | "muted"> = { ok: "ok", warn: "run", down: "crash", checking: "muted" };
+
+// Preflight: everything the live demo depends on, checked from this browser every 5 s.
+function usePreflight(enabled: boolean) {
+  const [checks, setChecks] = useState<Record<"graph" | "orch" | "nasiko" | "agents", Check>>({
+    graph: { label: "Graph service · Relate", state: "checking", detail: ":7400" },
+    orch: { label: "Orchestrator · Diagrid worker", state: "checking", detail: ":8002" },
+    nasiko: { label: "Nasiko", state: "checking", detail: "via the graph service" },
+    agents: { label: "Agents in Nasiko", state: "checking", detail: "intake · investigator · communicator" },
+  });
+  useEffect(() => {
+    if (!enabled) return;
+    const set = (k: keyof typeof checks, state: State, detail: string) => setChecks((c) => ({ ...c, [k]: { ...c[k], state, detail } }));
+    const run = () => {
+      getJson<{ nodeCount?: number }>(`${GRAPH}/health`, { timeoutMs: 4000 })
+        .then((h) => set("graph", "ok", `${(h?.nodeCount ?? 0).toLocaleString()} nodes in the store`))
+        .catch(() => set("graph", "down", "unreachable on :7400"));
+      getJson<{ pid?: number; agents?: string }>(`${ORCH}/health`, { timeoutMs: 2500 })
+        .then((h) =>
+          h?.agents === "nasiko" ? set("orch", "ok", `pid ${h.pid} · agents via Nasiko`) : set("orch", "warn", `pid ${h?.pid} · agents=${h?.agents ?? "?"}, not Nasiko`),
+        )
+        .catch(() => set("orch", "down", "down on :8002 (expected only mid-crash)"));
+      getJson<{ available?: boolean; error?: string; agents?: { role: string; status: string }[] }>(`${GRAPH}/health/nasiko`, { timeoutMs: 8000 })
+        .then((n) => {
+          const agents = Array.isArray(n?.agents) ? n.agents : [];
+          const up = agents.filter((a) => /running|ready|up/i.test(a.status));
+          if (n?.available) set("nasiko", "ok", "router + session records reachable");
+          else set("nasiko", "down", (n?.error ?? "unavailable").slice(0, 60));
+          set("agents", !n?.available ? "down" : up.length === 3 ? "ok" : "warn", agents.length ? `${up.length}/${agents.length} running · ${agents.map((a) => a.role).join(", ")}` : "none deployed");
+        })
+        .catch((e) => {
+          set("nasiko", "down", /^404/.test((e as Error).message) ? "no /health/nasiko on this graph service" : "no answer");
+          set("agents", "checking", "unknown");
+        });
+    };
+    run();
+    const id = setInterval(run, 5000);
+    return () => clearInterval(id);
+  }, [enabled]);
+  return Object.values(checks);
+}
+
+function ProofCard({
+  live,
+  value,
+  label,
+  sub,
+  links,
+  tone,
+}: {
+  live: boolean | null;
+  value: string;
+  label: string;
+  sub: React.ReactNode;
+  links: { href: string; text: string; external?: boolean }[];
+  tone: string;
+}) {
+  return (
+    <div className="flex flex-col rounded-xl border border-white/[0.08] bg-panel/90 px-5 py-4">
+      <div className="flex items-center gap-2 text-[0.72rem] font-semibold uppercase tracking-[0.12em]">
+        {live === null ? (
+          <span className="flex items-center gap-1.5 text-muted-foreground">
+            <Loader2 className="size-3 animate-spin" aria-hidden /> measuring
+          </span>
+        ) : live ? (
+          <span className="flex items-center gap-1.5 text-ok">
+            <Dot tone="ok" /> measured live, this store
+          </span>
+        ) : (
+          <span className="text-muted-foreground">recorded Dec 11 · not in this store yet</span>
+        )}
+      </div>
+      <div className={cn("num mt-1 text-[3rem] leading-none font-bold tracking-tight", tone)}>{value}</div>
+      <div className="mt-1.5 text-[1.05rem] leading-snug font-semibold">{label}</div>
+      <div className="mt-1 flex-1 text-[0.88rem] leading-snug text-slate-300">{sub}</div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {links.map((l) =>
+          l.external ? (
+            <a key={l.href} href={l.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-md bg-white/[0.06] px-2.5 py-1 text-[0.85rem] font-semibold ring-1 ring-white/10 outline-none hover:bg-white/[0.1] focus-visible:ring-2 focus-visible:ring-ring">
+              {l.text} <ArrowUpRight className="size-3.5" aria-hidden />
+            </a>
+          ) : (
+            <Link key={l.href} href={l.href} className="inline-flex items-center gap-1 rounded-md bg-white/[0.06] px-2.5 py-1 text-[0.85rem] font-semibold ring-1 ring-white/10 outline-none hover:bg-white/[0.1] focus-visible:ring-2 focus-visible:ring-ring">
+              {l.text} <ArrowRight className="size-3.5" aria-hidden />
+            </Link>
+          ),
+        )}
+      </div>
+    </div>
+  );
+}
+
+const runHref = (wf: string, claimId: string, mode?: Mode) => `/runs/${encodeURIComponent(wf)}?claim=${encodeURIComponent(claimId)}${mode ? `&mode=${mode}` : ""}`;
+const README_RESULT = { href: `${REPO}/README.md#the-result-measured-on-december-11-2026`, text: "README results", external: true };
+
+function Headline({ p }: { p: Proofs | null | undefined }) {
+  const turns = p?.durable && p.naive ? p : null;
+  return (
+    <div className="mt-7 grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <ProofCard
+        live={p === undefined ? null : !!turns}
+        value={turns ? `${turns.durable!.turns} vs ${turns.naive!.turns}` : "1 vs 2"}
+        label="investigator turns for the same crash"
+        tone="text-ok"
+        sub={
+          turns ? (
+            <>
+              Worker killed mid-investigation. With the Relate ledger the agent&apos;s finished turn is reused ({fmtTok(turns.durable!.tokens)} tok); without it the
+              step is paid again ({fmtTok(turns.naive!.tokens)} tok). Counted by Nasiko, not by us.
+            </>
+          ) : (
+            "Worker killed mid-investigation: 1 investigator turn with the Relate ledger, 2 without it. Counted by Nasiko."
+          )
+        }
+        links={
+          turns
+            ? [
+                { href: runHref(turns.durable!.wf, turns.durable!.claimId, "durable"), text: "durable run" },
+                { href: runHref(turns.naive!.wf, turns.naive!.claimId, "naive"), text: "no-ledger run" },
+              ]
+            : [README_RESULT]
+        }
+      />
+      <ProofCard
+        live={p === undefined ? null : !!p?.ring}
+        value={`${p?.ring?.members ?? 5} claims`}
+        label="fraud ring found only after identity resolution"
+        tone="text-fraud"
+        sub={
+          p?.ring ? (
+            <>
+              {p.ring.exactMembers != null && p.ring.exactScore != null
+                ? `Exact matching sees ${p.ring.exactMembers} claims (score ${p.ring.exactScore.toFixed(2)}). `
+                : "Exact matching alone sees only part of it (before/after on the case graph). "}
+              Resolving near-duplicate phones, IBANs, shops and people (SAME_AS in Relate) reveals {p.ring.members} (score {p.ring.score.toFixed(2)}).
+            </>
+          ) : (
+            "Exact matching sees 2 claims; resolving near-duplicate phones, IBANs, shops and people (SAME_AS in Relate) reveals 5."
+          )
+        }
+        links={p?.ring ? [{ href: runHref(p.ring.wf, p.ring.claimId), text: "see the case graph" }] : [README_RESULT]}
+      />
+      <ProofCard
+        live={p === undefined ? null : !!p?.payout}
+        value="1 payout"
+        label={p?.payout?.crashed === false ? "exactly once" : "exactly once, through a worker crash"}
+        tone="text-brand-soft"
+        sub={
+          p?.payout ? (
+            <>
+              {money(p.payout.amount)} on {p.payout.claimId}, approved by the adjuster. Payouts are a MERGE on claimId:{" "}
+              {p.payout.duplicateAttempts} duplicate attempt{p.payout.duplicateAttempts === 1 ? "" : "s"} absorbed.
+            </>
+          ) : (
+            "$35,200 on CLM-1011: killed, resumed, approved, exactly one payout record."
+          )
+        }
+        links={p?.payout ? [{ href: runHref(p.payout.wf, p.payout.claimId), text: "the run" }] : [README_RESULT]}
+      />
+    </div>
+  );
+}
 
 export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
   const router = useRouter();
-  const [graph, setGraph] = useState<Health>(forceMock ? "down" : "checking");
-  const [orch, setOrch] = useState<Health>(forceMock ? "down" : "checking");
+  const [graphUp, setGraphUp] = useState<boolean | null>(forceMock ? false : null);
+  const [everUp, setEverUp] = useState(false);
   const [claims, setClaims] = useState<ClaimSummary[] | null>(forceMock ? MOCK_CLAIMS : null);
   const [runs, setRuns] = useState<Run[]>([]);
+  const [sweeps, setSweeps] = useState<Sweep[]>([]);
+  const [proofs, setProofs] = useState<Proofs | null | undefined>(forceMock ? null : undefined);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const mock = forceMock || graph === "down";
+  const checks = usePreflight(!forceMock);
+  // Mock only when asked (?mock=1) or when the graph service never answered since this page opened. Once it has
+  // answered, an outage shows up red in the preflight instead of silently swapping in simulated runs.
+  const mock = forceMock || (!everUp && graphUp === false);
 
   useEffect(() => {
     if (forceMock) return;
@@ -28,26 +201,36 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
       try {
         const cs = await getJson<Record<string, unknown>[]>(`${GRAPH}/claims`);
         setClaims((Array.isArray(cs) ? cs : []).map(normClaim));
-        setGraph("up");
+        setGraphUp(true);
+        setEverUp(true);
         const rs = await getJson<Record<string, unknown>[]>(`${GRAPH}/runs`).catch(() => []);
+        const list = Array.isArray(rs) ? rs : [];
         setRuns(
-          (Array.isArray(rs) ? rs : [])
+          list
+            .filter((r) => !r.kind && !r.sweep) // sweep parents and children are listed as sweeps
             .map((r) => normRun(r))
             .filter((r): r is Run => !!r)
             .sort((a, b) => b.startedAt - a.startedAt)
-            .slice(0, 12),
+            .slice(0, 10),
         );
+        const ss = await getJson<Record<string, unknown>[]>(`${GRAPH}/sweeps`).catch(() => []);
+        setSweeps((Array.isArray(ss) ? ss : []).slice(0, 4).map((s) => ({ wf: String(s.wf), claimId: String(s.claimId ?? ""), startedAt: Number(s.startedAt) || 0 })));
       } catch {
-        setGraph("down");
+        setGraphUp(false);
         setClaims((c) => c ?? MOCK_CLAIMS);
       }
-      // Any HTTP answer (even 404) means the orchestrator process is up.
-      fetch(`${ORCH}/health`, { mode: "no-cors", signal: AbortSignal.timeout(1500) })
-        .then(() => setOrch("up"))
-        .catch(() => setOrch("down"));
     };
     load();
     const id = setInterval(load, 5000);
+    return () => clearInterval(id);
+  }, [forceMock]);
+
+  // Headline numbers: measured once on load, then every 30 s (they only change when a run finishes).
+  useEffect(() => {
+    if (forceMock) return;
+    const measure = () => loadProofs().then(setProofs, () => setProofs((p) => p ?? null));
+    measure();
+    const id = setInterval(measure, 30_000);
     return () => clearInterval(id);
   }, [forceMock]);
 
@@ -69,33 +252,59 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
     }
   };
 
+  const sweep = async (c: ClaimSummary) => {
+    setError(null);
+    if (mock) return router.push(`/sweeps/sweep-${c.id}-mock?mock=1&claim=${encodeURIComponent(c.id)}`);
+    setBusy(`${c.id}:sweep`);
+    try {
+      const r = await post<{ wf?: string }>(`${ORCH}/claims/${encodeURIComponent(c.id)}/sweep`, {}, 8000);
+      if (!r?.wf) throw new Error("orchestrator returned no wf");
+      router.push(`/sweeps/${encodeURIComponent(r.wf)}?claim=${encodeURIComponent(c.id)}`);
+    } catch (e) {
+      setError(`Could not start the ring sweep: ${(e as Error).message}. Is the orchestrator running on :8002?`);
+      setBusy(null);
+    }
+  };
+
   return (
     <main className="min-h-screen pb-16">
       <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-canvas/85 backdrop-blur-md">
-        <div className="flex flex-wrap items-center gap-4 px-6 py-3">
+        {mock && (
+          <MockBanner
+            reason={forceMock ? "?mock=1 in the address bar." : "The graph service on :7400 has not answered since this page opened: sample claims shown, re-checking every 5 s."}
+            liveHref={forceMock ? "/" : undefined}
+          />
+        )}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-6 py-2.5">
           <Brand />
           <span className="text-[0.85rem] text-muted-foreground">Claims desk</span>
-          <div className="ml-auto flex items-center gap-2">
-            {mock && <Pill tone="bright">MOCK{forceMock ? "" : " · backend offline"}</Pill>}
-            <Pill tone={graph === "up" ? "ok" : graph === "down" ? "crash" : "muted"}>
-              <Dot tone={graph === "up" ? "ok" : graph === "down" ? "crash" : "muted"} /> graph service :7400
-            </Pill>
-            <Pill tone={orch === "up" ? "ok" : orch === "down" ? "crash" : "muted"}>
-              <Dot tone={orch === "up" ? "ok" : orch === "down" ? "crash" : "muted"} /> orchestrator :8002
-            </Pill>
-          </div>
+          {!forceMock && (
+            <ul className="ml-auto flex flex-wrap items-center gap-2" aria-label="Preflight checks">
+              <li className="text-[0.72rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Preflight</li>
+              {checks.map((c) => (
+                <li key={c.label}>
+                  <Pill tone={c.state === "checking" ? "muted" : TONE[c.state] === "run" ? "run" : TONE[c.state]} title={c.detail} className="py-1">
+                    <Dot tone={TONE[c.state]} pulse={c.state === "down"} />
+                    <span className="font-semibold">{c.label}</span>
+                    <span className="hidden font-normal opacity-80 2xl:inline">· {c.detail}</span>
+                    <span className="sr-only">
+                      {c.state}: {c.detail}
+                    </span>
+                  </Pill>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </header>
 
-      <section className="px-6 pt-10 pb-8">
-        <motion.h1 initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="max-w-4xl text-[2.6rem] leading-[1.08] font-semibold tracking-tight">
-          A crew of AI claim investigators that <span className="text-ok">keeps working through its own crash.</span>
+      <section className="px-6 pt-9 pb-8">
+        <p className="text-[0.8rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Diagrid · CrewAI · Relate by Neo4j · Nasiko</p>
+        <motion.h1 initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="mt-2 max-w-[60rem] text-[2.4rem] leading-[1.1] font-semibold tracking-tight">
+          AI agents investigate insurance fraud, get killed mid-investigation, and still finish <span className="text-ok">every claim exactly once</span>.
         </motion.h1>
-        <p className="mt-4 max-w-3xl text-[1.05rem] leading-relaxed text-slate-300">
-          Each claim is investigated by CrewAI agents orchestrated as a durable Diagrid workflow, with the case graph and an
-          idempotency ledger in Relate and every LLM turn traced in Nasiko. Kill the worker mid-investigation: finished steps are
-          replayed for free, the payout happens exactly once.
-        </p>
+        <p className="mt-3 text-[1.05rem] text-slate-300">No claim lost · no LLM work paid twice · no payout made twice — on at-least-once infrastructure.</p>
+        <Headline p={proofs} />
       </section>
 
       {error && (
@@ -105,7 +314,7 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
       )}
 
       <div className="grid grid-cols-12 gap-5 px-6">
-        <Panel title="Claim queue" className="col-span-12 xl:col-span-8" meta={<span className="text-[0.78rem] text-muted-foreground">{claims?.length ?? 0} open</span>} bodyClassName="p-0">
+        <Panel title="Claim queue" className="col-span-12 xl:col-span-8" meta={<span className="text-[0.78rem] text-muted-foreground">{claims?.length ?? 0} claims</span>} bodyClassName="p-0">
           {!claims && (
             <div className="flex items-center gap-2 px-4 py-6 text-muted-foreground">
               <Loader2 className="size-4 animate-spin" /> Loading claims…
@@ -122,7 +331,7 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
               >
                 <div className="w-24 shrink-0">
                   <div className="font-mono text-[1rem] font-semibold">{c.id}</div>
-                  <div className="text-[0.78rem] text-muted-foreground capitalize">{c.status}</div>
+                  <div className="text-[0.78rem] text-muted-foreground capitalize">{c.status.replaceAll("-", " ")}</div>
                 </div>
                 <div className="w-32 shrink-0">
                   <div className="num text-[1.15rem] font-semibold">{money(c.amount)}</div>
@@ -158,6 +367,19 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
                     {busy === `${c.id}:naive` && <Loader2 className="size-4 animate-spin" />}
                     naive <span className="font-normal opacity-70">no ledger</span>
                   </Button>
+                  {c.flagged && (
+                    <Button
+                      size="lg"
+                      variant="outline"
+                      className="h-10 border-fraud/50 px-3 text-[0.9rem] text-fuchsia-100 hover:bg-fraud/15"
+                      disabled={!!busy}
+                      onClick={() => sweep(c)}
+                      aria-label={`Sweep the ring of claim ${c.id}: investigate every ring claim in parallel`}
+                    >
+                      {busy === `${c.id}:sweep` ? <Loader2 className="size-4 animate-spin" /> : <Network className="size-4" />}
+                      Sweep ring
+                    </Button>
+                  )}
                 </div>
               </motion.li>
             ))}
@@ -166,22 +388,28 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
 
         <div className="col-span-12 flex flex-col gap-5 xl:col-span-4">
           <Panel title="Recent runs" meta={<Network className="size-4 text-muted-foreground" aria-hidden />} bodyClassName="p-0">
-            {runs.length === 0 && (
+            {runs.length === 0 && sweeps.length === 0 && (
               <div className="px-4 py-5 text-[0.9rem] text-muted-foreground">
                 {mock ? (
                   <div className="flex flex-col gap-3">
-                    <span>Backends are offline, so runs are simulated in the browser.</span>
+                    <span>Simulated runs (in the browser, not real):</span>
                     <Link
                       href="/runs/claim-C-1042-demo?mock=1&mode=durable&claim=C-1042"
-                      className="flex items-center justify-between rounded-lg border border-white/10 px-3 py-2.5 text-foreground hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring outline-none"
+                      className="flex items-center justify-between rounded-lg border border-amber-300/40 px-3 py-2.5 text-foreground outline-none hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      Scripted demo · durable, crash in investigate <ArrowRight className="size-4" />
+                      Simulated · durable, crash in investigate <ArrowRight className="size-4" />
                     </Link>
                     <Link
                       href="/runs/claim-C-1042-naive?mock=1&mode=naive&claim=C-1042"
-                      className="flex items-center justify-between rounded-lg border border-white/10 px-3 py-2.5 text-foreground hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring outline-none"
+                      className="flex items-center justify-between rounded-lg border border-amber-300/40 px-3 py-2.5 text-foreground outline-none hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      Scripted demo · no ledger (at-least-once) <ArrowRight className="size-4" />
+                      Simulated · no ledger (at-least-once) <ArrowRight className="size-4" />
+                    </Link>
+                    <Link
+                      href="/sweeps/sweep-CLM-1017-mock?mock=1&claim=CLM-1017"
+                      className="flex items-center justify-between rounded-lg border border-amber-300/40 px-3 py-2.5 text-foreground outline-none hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      Simulated · ring sweep, 5 claims in parallel <ArrowRight className="size-4" />
                     </Link>
                   </div>
                 ) : (
@@ -190,12 +418,28 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
               </div>
             )}
             <ul>
+              {sweeps.map((s) => (
+                <li key={s.wf} className="border-b border-white/[0.05] last:border-0">
+                  <Link
+                    href={`/sweeps/${encodeURIComponent(s.wf)}?claim=${encodeURIComponent(s.claimId)}`}
+                    className="flex items-center gap-3 px-4 py-3 outline-none hover:bg-white/[0.03] focus-visible:bg-white/[0.05]"
+                  >
+                    <Pill tone="ring" className="uppercase">
+                      sweep
+                    </Pill>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-mono text-[0.85rem]">{s.wf}</div>
+                      <div className="text-[0.75rem] text-muted-foreground">
+                        ring of {s.claimId} · {s.startedAt ? new Date(s.startedAt).toLocaleTimeString() : ""}
+                      </div>
+                    </div>
+                    <ArrowRight className="size-4 text-muted-foreground" aria-hidden />
+                  </Link>
+                </li>
+              ))}
               {runs.map((r) => (
                 <li key={r.wf} className="border-b border-white/[0.05] last:border-0">
-                  <Link
-                    href={`/runs/${encodeURIComponent(r.wf)}?claim=${encodeURIComponent(r.claimId)}&mode=${r.mode}`}
-                    className="flex items-center gap-3 px-4 py-3 hover:bg-white/[0.03] focus-visible:bg-white/[0.05] outline-none"
-                  >
+                  <Link href={runHref(r.wf, r.claimId, r.mode)} className="flex items-center gap-3 px-4 py-3 outline-none hover:bg-white/[0.03] focus-visible:bg-white/[0.05]">
                     <Pill tone={r.mode === "durable" ? "ok" : "dup"} className="uppercase">
                       {r.mode}
                     </Pill>

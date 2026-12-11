@@ -1,0 +1,15 @@
+# Copy of orchestrator/dev.yaml with a 45 s adjuster timeout, for the approval-timeout scenario only.
+# Started by scenarios.mjs through orchestrator/run.ps1 -File <this file>; the scenario restores dev.yaml (600 s) afterwards.
+version: 1
+common:
+  appLogDestination: console
+apps:
+  - appID: ironclad-orchestrator
+    appDirPath: ../orchestrator
+    command: ["python", "main.py"]
+    appPort: 8002
+    env:
+      APP_PORT: "8002"
+      IRONCLAD_AGENTS_MODE: "nasiko"
+      IRONCLAD_APPROVAL_TIMEOUT_S: "45"
+      IRONCLAD_LEDGER_WAIT_S: "120"
