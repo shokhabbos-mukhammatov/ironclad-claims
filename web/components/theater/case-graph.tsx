@@ -109,7 +109,7 @@ export function CaseGraph({
               Fraud ring · {ring.members.length} claims · score {ring.score.toFixed(2)}
             </Pill>
           ) : (
-            <Pill tone="muted">ring: not evaluated yet</Pill>
+            <Pill tone="muted">{ring ? "no fraud ring found" : "ring: not evaluated yet"}</Pill>
           )}
         </div>
       }

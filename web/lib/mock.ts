@@ -240,7 +240,7 @@ export function createSim(o: Opts) {
       const worker: WorkerState = { pid, alive, lastBeat: alive ? now : downSince, downSince };
       const diagrid: DiagridState = {
         status: finished ? "COMPLETED" : "RUNNING",
-        currentStep: finished ? null : STEPS[Math.min(stepIdx, STEPS.length - 1)],
+        currentStep: null, // like the real orchestrator: GET /runs/{wf} returns {status, output} only
         reachable: alive,
         checkedAt: now,
       };

@@ -41,7 +41,7 @@ export function Receipts({ d, diagrid }: { d: Derived; diagrid: DiagridState | n
           {d.witnesses.map((w) => {
             const [dgText, dgCls] = DG[w.diagrid];
             return (
-              <tr key={w.step} className={cn("border-b border-white/[0.04] last:border-0", w.mismatch && "bg-crash/10")}>
+              <tr key={w.step} className={cn("border-b border-white/[0.04] whitespace-nowrap last:border-0", w.mismatch && "bg-crash/10")}>
                 <td className="px-4 py-2 font-mono text-[0.85rem]">{w.step}</td>
                 <td className={cn("px-3 py-2", dgCls, stale && "opacity-70")}>{dgText}</td>
                 <td className="num px-3 py-2">
@@ -65,9 +65,12 @@ export function Receipts({ d, diagrid }: { d: Derived; diagrid: DiagridState | n
                 </td>
                 <td className="px-3 py-2 text-right">
                   {w.mismatch ? (
-                    <span className="inline-flex items-center gap-1 font-medium text-red-300" title={w.mismatch}>
+                    <span
+                      className="inline-flex items-center gap-1 font-medium whitespace-nowrap text-red-300"
+                      title={w.nasikoTurns > 1 ? `Nasiko saw ${w.nasikoTurns} LLM turns; Diagrid completed the step once` : "Diagrid completed it, Relate has no finished attempt"}
+                    >
                       <X className="size-4" aria-hidden />
-                      <span className="max-w-[14rem] truncate">{w.mismatch}</span>
+                      {w.mismatch}
                     </span>
                   ) : w.relateAttempts || w.diagrid === "completed" ? (
                     <Check className="ml-auto size-4 text-ok" aria-label="witnesses agree" />

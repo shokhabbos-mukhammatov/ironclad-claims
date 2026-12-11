@@ -91,12 +91,15 @@ def _work(req: dict, headers: dict, context_id: str | None) -> dict:
         env["traceId"] = traceparent.split("-")[1] if traceparent else None
         env["sessionId"] = context_id
         if span is not None:
+            # Behind Nasiko's router the router's own spans already carry gen_ai.usage.*; repeating them
+            # here would double Nasiko's trace cost. Only the local fallback (direct Anthropic) reports them.
+            usage = "ironclad.usage" if os.getenv("ANTHROPIC_BASE_URL") else "gen_ai.usage"
             span.set_attributes({
                 "gen_ai.operation.name": "invoke_agent",
                 "gen_ai.agent.name": f"ironclad-{env['role']}",
                 "gen_ai.request.model": env["model"],
-                "gen_ai.usage.input_tokens": env["tokensIn"],
-                "gen_ai.usage.output_tokens": env["tokensOut"],
+                f"{usage}.input_tokens": env["tokensIn"],
+                f"{usage}.output_tokens": env["tokensOut"],
                 "ironclad.wf": req.get("wf") or "",
                 "ironclad.claim_id": req.get("claimId") or "",
                 "ironclad.idem_key": req.get("idemKey") or "",

@@ -113,8 +113,9 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
         // Chaos rows are persisted by the graph service; keep SSE-only ones until they show up there.
         const chaos = [...t.chaos, ...snapRef.current.chaos.filter((c) => !t.chaos.some((x) => Math.abs(x.at - c.at) < 3000))];
         if (!stop) setSnap((s) => ({ ...s, ...t, chaos, run: t.run ?? s.run, graphServiceUp: true }));
-      } catch {
-        if (!stop) setSnap((s) => ({ ...s, graphServiceUp: false }));
+      } catch (e) {
+        // 404 = run not registered yet (still starting); anything else = graph service unreachable.
+        if (!stop) setSnap((s) => ({ ...s, graphServiceUp: /^404/.test((e as Error).message) }));
       }
     };
     const refreshWorker = async () => {
@@ -293,7 +294,6 @@ export function useRun(wf: string, opts: { forceMock: boolean; mode: Mode | null
   const lastCrashAt = derived.crashes[crashCount - 1]?.at ?? null;
   useEffect(() => {
     if (lastCrashAt == null || !snap.graph) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot latch of the graph size at crash time
     setGraphAtCrash((g) => g ?? { nodes: snap.graph!.nodes.length, edges: snap.graph!.edges.length });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastCrashAt]);

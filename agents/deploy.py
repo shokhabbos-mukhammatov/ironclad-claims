@@ -46,19 +46,22 @@ def upload(role: str, source: bytes, version: str) -> dict:
     return r.json()["data"]
 
 
-def wait_ready(role: str, aid: str, timeout_s: float = 900) -> None:
+def wait_ready(role: str, aid: str, version: str, timeout_s: float = 900) -> None:
+    """Ready = the agent row shows the new version running AND its card answers through Nasiko
+    (a redeploy keeps the old container answering until the new one replaces it)."""
     t0 = time.time()
     last = None
     while time.time() - t0 < timeout_s:
-        r = client.nasiko_request("GET", f"/api/agents/{aid}/.well-known/agent-card.json", timeout=30)
-        if r.status_code == 200 and r.json().get("name") == f"ironclad-{role}":
-            print(f"  {role}: ready after {time.time() - t0:.0f}s")
-            return
-        status = next((a.get("status") for a in client.nasiko_request("GET", "/api/agents", timeout=30).json()
-                       if a.get("id") == aid), None)
-        if status != last:
-            print(f"  {role}: status={status} card={r.status_code}")
-            last = status
+        row = next((a for a in client.nasiko_request("GET", "/api/agents", timeout=30).json() if a.get("id") == aid), {})
+        status = row.get("status")
+        if status == "running" and row.get("version") == version:
+            r = client.nasiko_request("GET", f"/api/agents/{aid}/.well-known/agent-card.json", timeout=30)
+            if r.status_code == 200 and r.json().get("name") == f"ironclad-{role}":
+                print(f"  {role}: ready after {time.time() - t0:.0f}s (version {version})")
+                return
+        if (status, row.get("version")) != last:
+            print(f"  {role}: status={status} version={row.get('version')}")
+            last = (status, row.get("version"))
         if status == "failed":
             raise RuntimeError(f"{role}: deploy failed; see GET /api/upload-status for the build log tail")
         time.sleep(5)
@@ -67,7 +70,8 @@ def wait_ready(role: str, aid: str, timeout_s: float = 900) -> None:
 
 def main(roles: list[str]) -> None:
     source = build_zip()
-    version = f"1.0.{int(time.time()) // 60 % 1000000}"
+    now = int(time.time())
+    version = f"1.{now // 86400 % 100000}.{now % 86400}"  # unique per second, plain x.y.z
     ids = json.loads(client.AGENTS_FILE.read_text()) if client.AGENTS_FILE.exists() else {}
     for role in roles:
         data = upload(role, source, version)
@@ -75,7 +79,7 @@ def main(roles: list[str]) -> None:
         print(f"uploaded {role}: agent_id={data['agent_id']} build_id={data['build_id']} version={version}")
     client.AGENTS_FILE.write_text(json.dumps(ids, indent=2))
     for role in roles:
-        wait_ready(role, ids[role])
+        wait_ready(role, ids[role], version)
     print(json.dumps(ids, indent=2))
 
 

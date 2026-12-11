@@ -1,81 +1,122 @@
 "use client";
 // Canvas half of the case graph, loaded client-only (react-force-graph touches window at import time).
-import { useEffect, useRef } from "react";
-import ForceGraph2D, { type ForceGraphMethods } from "react-force-graph-2d";
+// Props are kept referentially stable: the parent re-renders several times a second with live data.
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import ForceGraph2D, { type ForceGraphMethods, type LinkObject, type NodeObject } from "react-force-graph-2d";
 import { COLOR, RADIUS, RING, type L, type N } from "./case-graph";
 
-export default function GraphCanvas({ data, w, h, font }: { data: { nodes: N[]; links: L[] }; w: number; h: number; font: string }) {
+// Fit everything, but never blow a 5-node graph up to one giant circle.
+function fit(fg: ForceGraphMethods<N, L>) {
+  fg.zoomToFit(400, 50);
+  setTimeout(() => fg.zoom() > 2.6 && fg.zoom(2.6, 300), 450);
+}
+
+const EMPTY = { nodes: [] as N[], links: [] as L[] };
+
+// Pull nodes toward the origin, harder vertically, so the layout fills a wide panel instead of a long chain.
+function gravity(kx: number, ky: number) {
+  let nodes: (N & { vx?: number; vy?: number })[] = [];
+  const force = (alpha: number) => {
+    for (const n of nodes) {
+      n.vx = (n.vx ?? 0) - (n.x ?? 0) * kx * alpha;
+      n.vy = (n.vy ?? 0) - (n.y ?? 0) * ky * alpha;
+    }
+  };
+  force.initialize = (ns: N[]) => (nodes = ns);
+  return force;
+}
+const linkColor = (l: LinkObject<N, L>) => ((l as L).ring ? "rgba(232,121,249,0.85)" : "rgba(148,163,184,0.28)");
+const linkWidth = (l: LinkObject<N, L>) => ((l as L).ring ? 2 : 1);
+const particles = (l: LinkObject<N, L>) => ((l as L).ring ? 2 : 0);
+const particleColor = () => RING;
+const nodeLabel = (n: NodeObject<N>) => `${n.label}: ${n.caption}`;
+const pointerArea = (n: NodeObject<N>, color: string, ctx: CanvasRenderingContext2D) => {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(n.x ?? 0, n.y ?? 0, 9, 0, 2 * Math.PI);
+  ctx.fill();
+};
+
+function GraphCanvas({ data, w, h, font }: { data: { nodes: N[]; links: L[] }; w: number; h: number; font: string }) {
   const fgRef = useRef<ForceGraphMethods<N, L> | undefined>(undefined);
-  // Spread the layout out a bit more than the defaults so captions stay readable.
+  // Configure forces before handing over any data, so warmup ticks (run synchronously, no rAF needed) use them.
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     const fg = fgRef.current;
     if (!fg) return;
     (fg.d3Force("charge") as unknown as { strength: (n: number) => void } | undefined)?.strength(-320);
     (fg.d3Force("link") as unknown as { distance: (n: number) => void } | undefined)?.distance(58);
-    fg.d3ReheatSimulation();
-    const t = setTimeout(() => fg.zoomToFit(500, 40), 1800);
+    fg.d3Force("gravity", gravity(0.06, 0.16) as never);
+    setReady(true);
+  }, []);
+  useEffect(() => {
+    const fg = fgRef.current;
+    if (!fg || !ready) return;
+    const t = setTimeout(() => fit(fg), 600);
     return () => clearTimeout(t);
-  }, [data]);
+  }, [data, ready]);
+
+  const onEngineStop = useCallback(() => fgRef.current && fit(fgRef.current), []);
+  const paint = useCallback(
+    (n: NodeObject<N>, ctx: CanvasRenderingContext2D, scale: number) => {
+      // Never smaller than ~7px on screen, however far the fit zooms out.
+      const r = Math.max((RADIUS[n.label] ?? 4.5) * (n.main ? 1.45 : 1), (n.main ? 11 : 7) / scale);
+      const x = n.x ?? 0;
+      const y = n.y ?? 0;
+      ctx.save();
+      if (n.ring) {
+        ctx.shadowColor = RING;
+        ctx.shadowBlur = 18;
+      }
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, 2 * Math.PI);
+      ctx.fillStyle = COLOR[n.label] ?? "#cbd5e1";
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      if (n.ring || n.main) {
+        ctx.lineWidth = n.main ? 2.2 : 1.6;
+        ctx.strokeStyle = n.ring ? RING : "#f8fafc";
+        ctx.stroke();
+      }
+      if (n.main) {
+        ctx.beginPath();
+        ctx.arc(x, y, r + 4, 0, 2 * Math.PI);
+        ctx.strokeStyle = "rgba(248,250,252,0.35)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      ctx.font = `${n.main ? 600 : 500} ${Math.max(11 / scale, 2.2)}px ${font}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = n.ring ? "#f5d0fe" : n.main ? "#f8fafc" : "rgba(203,213,225,0.85)";
+      // Evidence captions only when zoomed in: they cluster around the claim and bury the ring labels.
+      if (n.label !== "Evidence" || scale > 2.2) ctx.fillText(n.caption.length > 22 ? `${n.caption.slice(0, 21)}…` : n.caption, x, y + r + 2.5);
+      ctx.restore();
+    },
+    [font],
+  );
+
   return (
     <ForceGraph2D
       ref={fgRef}
       width={w}
       height={h}
-      graphData={data}
+      graphData={ready ? data : EMPTY}
       backgroundColor="rgba(0,0,0,0)"
-      cooldownTicks={160}
+      warmupTicks={120}
+      cooldownTicks={120}
       d3VelocityDecay={0.32}
-      onEngineStop={() => fgRef.current?.zoomToFit(500, 40)}
-      nodeRelSize={5}
-      linkColor={(l) => ((l as L).ring ? "rgba(232,121,249,0.85)" : "rgba(148,163,184,0.28)")}
-      linkWidth={(l) => ((l as L).ring ? 2 : 1)}
-      linkDirectionalParticles={(l) => ((l as L).ring ? 2 : 0)}
+      onEngineStop={onEngineStop}
+      linkColor={linkColor}
+      linkWidth={linkWidth}
+      linkDirectionalParticles={particles}
       linkDirectionalParticleWidth={2.5}
-      linkDirectionalParticleColor={() => RING}
-      nodeLabel={(n) => `${(n as N).label}: ${(n as N).caption}`}
-      nodeCanvasObject={(node, ctx, scale) => {
-        const n = node as N;
-        const r = (RADIUS[n.label] ?? 4.5) * (n.main ? 1.45 : 1);
-        const x = n.x ?? 0;
-        const y = n.y ?? 0;
-        ctx.save();
-        if (n.ring) {
-          ctx.shadowColor = RING;
-          ctx.shadowBlur = 18;
-        }
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, 2 * Math.PI);
-        ctx.fillStyle = COLOR[n.label] ?? "#cbd5e1";
-        ctx.fill();
-        ctx.shadowBlur = 0;
-        if (n.ring || n.main) {
-          ctx.lineWidth = n.main ? 2.2 : 1.6;
-          ctx.strokeStyle = n.ring ? RING : "#f8fafc";
-          ctx.stroke();
-        }
-        if (n.main) {
-          ctx.beginPath();
-          ctx.arc(x, y, r + 4, 0, 2 * Math.PI);
-          ctx.strokeStyle = "rgba(248,250,252,0.35)";
-          ctx.lineWidth = 1;
-          ctx.stroke();
-        }
-        const fs = Math.max(11 / scale, 2.2);
-        ctx.font = `${n.main ? 600 : 500} ${fs}px ${font}`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "top";
-        ctx.fillStyle = n.ring ? "#f5d0fe" : n.main ? "#f8fafc" : "rgba(203,213,225,0.85)";
-        // Evidence captions only when zoomed in: they cluster around the claim and bury the ring labels.
-        if (n.label !== "Evidence" || scale > 2.2) ctx.fillText(n.caption.length > 22 ? `${n.caption.slice(0, 21)}…` : n.caption, x, y + r + 2.5);
-        ctx.restore();
-      }}
-      nodePointerAreaPaint={(node, color, ctx) => {
-        const n = node as N;
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.arc(n.x ?? 0, n.y ?? 0, 9, 0, 2 * Math.PI);
-        ctx.fill();
-      }}
+      linkDirectionalParticleColor={particleColor}
+      nodeLabel={nodeLabel}
+      nodeCanvasObject={paint}
+      nodePointerAreaPaint={pointerArea}
     />
   );
 }
+
+export default memo(GraphCanvas);

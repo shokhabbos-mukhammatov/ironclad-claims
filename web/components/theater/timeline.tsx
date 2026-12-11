@@ -177,6 +177,8 @@ export function Timeline({ d, now, live }: { d: Derived; now: number; live: bool
                 const text = label(s);
                 const px = (width / 100) * w;
                 const inside = px > text.length * 7.6 + (s.attempt > 1 ? 36 : 20);
+                // A narrow bar immediately followed by another (the instant adjuster_gate activity, then its wait) yields its label.
+                const crowded = !inside && l.segments.some((o) => o !== s && o.start >= s.end - 1 && pct(o.start) - pct(s.end) < 3);
                 return (
                   <motion.div
                     key={s.key}
@@ -201,7 +203,9 @@ export function Timeline({ d, now, live }: { d: Derived; now: number; live: bool
                       {s.attempt > 1 && (
                         <span className={cn("rounded px-1 text-[0.7rem] font-bold", inside ? "bg-black/20" : "bg-white/15")}>#{s.attempt}</span>
                       )}
-                      <span className={cn(!inside && s.kind === "replayed" && "text-slate-300 italic", !inside && s.kind === "ledger" && "text-ledger")}>{text}</span>
+                      {!crowded && (
+                        <span className={cn(!inside && s.kind === "replayed" && "text-slate-300 italic", !inside && s.kind === "ledger" && "text-ledger")}>{text}</span>
+                      )}
                     </span>
                   </motion.div>
                 );

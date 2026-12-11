@@ -333,8 +333,14 @@ export function derive(input: {
     downMs,
   };
 
-  // Three witnesses per step.
-  const curIdx = diagrid?.currentStep ? STEPS.indexOf(diagrid.currentStep as (typeof STEPS)[number]) : -1;
+  // Three witnesses per step. The orchestrator does not expose Diagrid's current step yet, so fall back to the
+  // step after the last one Relate saw finish (shortcut: ask the orchestrator for custom status when it has it).
+  const lastOkIdx = Math.max(-1, ...sorted.filter(isOk).map((a) => STEPS.indexOf(a.step as (typeof STEPS)[number])));
+  const curIdx = diagrid?.currentStep
+    ? STEPS.indexOf(diagrid.currentStep as (typeof STEPS)[number])
+    : segments.some((s) => s.kind === "waiting" && s.live)
+      ? STEPS.indexOf("adjuster_gate")
+      : Math.min(lastOkIdx + 1, STEPS.length - 1);
   const witnesses: Witness[] = STEPS.map((step, i) => {
     const atts = sorted.filter((a) => a.step === step);
     const turns = atts.filter((a) => tok(a) > 0);
@@ -347,8 +353,8 @@ export function derive(input: {
     }
     const relateOk = atts.some(isOk);
     let mismatch: string | null = null;
-    if (turns.length > 1) mismatch = `LLM work ran ${turns.length}× for one Diagrid completion`;
-    else if (dg === "completed" && !relateOk && atts.length > 0) mismatch = "Diagrid completed, no finished attempt in Relate";
+    if (turns.length > 1) mismatch = `paid ${turns.length}× for 1 step`;
+    else if (dg === "completed" && !relateOk && atts.length > 0) mismatch = "no finished attempt";
     return {
       step,
       diagrid: dg,
@@ -373,7 +379,7 @@ export function derive(input: {
     worker: worker_,
     totals,
     witnesses,
-    currentStep: diagrid?.currentStep ?? running?.step ?? null,
+    currentStep: diagrid?.currentStep ?? running?.step ?? (finished ? null : STEPS[curIdx]),
   };
 }
 

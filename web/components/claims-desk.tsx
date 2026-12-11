@@ -42,7 +42,7 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
         setClaims((c) => c ?? MOCK_CLAIMS);
       }
       // Any HTTP answer (even 404) means the orchestrator process is up.
-      fetch(`${ORCH}/runs/health-probe`, { mode: "no-cors", signal: AbortSignal.timeout(1500) })
+      fetch(`${ORCH}/health`, { mode: "no-cors", signal: AbortSignal.timeout(1500) })
         .then(() => setOrch("up"))
         .catch(() => setOrch("down"));
     };

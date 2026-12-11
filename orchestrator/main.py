@@ -176,7 +176,8 @@ def detect_ring(inp):
 @tracked("investigate")
 def investigate(inp):
     return agent_step(inp, "investigate", "investigator",
-                      {"ringScore": inp["ring"]["score"], "ringMembers": inp["ring"]["members"]})
+                      {"intake": inp["intake"], "evidenceIds": inp["intake"].get("evidenceIds", []),
+                       "ringScore": inp["ring"]["score"], "ringMembers": inp["ring"]["members"]})
 
 
 @tracked("adjuster_gate")
@@ -201,16 +202,17 @@ def settle(inp):
 
 @tracked("notify")
 def notify(inp):
-    return agent_step(inp, "notify", "communicator", {"outcome": inp["outcome"]})
+    return agent_step(inp, "notify", "communicator",
+                      {"decision": inp["outcome"], "rationale": inp["rationale"], "amount": inp["amount"]})
 
 
 @wfr.workflow(name="claim_investigation")
 def claim_investigation(ctx: wf.DaprWorkflowContext, inp: dict):
     base = {"wf": ctx.instance_id, "claimId": inp["claimId"], "mode": inp["mode"]}
     claim = yield ctx.call_activity(ingest_claim, input=base, retry_policy=RETRY)
-    yield ctx.call_activity(intake, input=base, retry_policy=RETRY)
+    intake_res = yield ctx.call_activity(intake, input=base, retry_policy=RETRY)
     ring = yield ctx.call_activity(detect_ring, input=base, retry_policy=RETRY)
-    rec = yield ctx.call_activity(investigate, input={**base, "ring": ring}, retry_policy=RETRY)
+    rec = yield ctx.call_activity(investigate, input={**base, "ring": ring, "intake": intake_res}, retry_policy=RETRY)
 
     auto_ok = rec["recommendation"] == "approve"
     if claim["amount"] >= APPROVAL_THRESHOLD or ring["score"] >= 0.3:
@@ -227,7 +229,8 @@ def claim_investigation(ctx: wf.DaprWorkflowContext, inp: dict):
 
     settled = yield ctx.call_activity(settle, input={**base, "decision": decision, "recommendation": rec,
                                                      "amount": claim["amount"]}, retry_policy=RETRY)
-    yield ctx.call_activity(notify, input={**base, "outcome": settled["outcome"]}, retry_policy=RETRY)
+    yield ctx.call_activity(notify, input={**base, "outcome": settled["outcome"], "amount": claim["amount"],
+                                           "rationale": rec.get("rationale", "")}, retry_policy=RETRY)
     return {"claimId": inp["claimId"], "recommendation": rec.get("recommendation"),
             "decision": decision, "outcome": settled["outcome"], "payout": settled["payout"]}
 

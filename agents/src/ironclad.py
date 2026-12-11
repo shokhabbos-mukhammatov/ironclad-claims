@@ -31,7 +31,16 @@ _http = httpx.Client(base_url=GRAPH_URL, timeout=30)
 # ---------------------------------------------------------------- graph service calls
 
 def _graph(method: str, path: str, **kw: Any) -> Any:
-    r = _http.request(method, path, **kw)
+    # Every graph write is a MERGE, so retrying through a graph-service restart (~seconds) is safe.
+    for attempt in range(8):
+        try:
+            r = _http.request(method, path, **kw)
+            if r.status_code < 500:
+                break
+        except httpx.TransportError:
+            if attempt == 7:
+                raise
+        time.sleep(min(0.5 * 2**attempt, 4))
     r.raise_for_status()
     return r.json()
 
@@ -245,7 +254,8 @@ def run_communicator(claim_id: str, wf: str, payload: dict, llm_factory) -> tupl
         description=(
             "Draft the letter to the claimant of claim {claim_id}. Use get_claim to get the claimant's name and "
             "the claim details. The decision is: {decision}. Never mention fraud rings or other claimants; "
-            "for a referral say the claim needs further review by a specialist team."
+            "for a referral say the claim needs further review by a specialist team. If no decision is given, "
+            "write a neutral claim-status letter. Write only the letter: no notes or commentary before or after it."
         ),
         expected_output="Only the letter text, ready to send, signed 'Ironclad Mutual Claims Department'.",
         agent=writer,
