@@ -9,7 +9,7 @@ import { NASIKO, ORCH, diagridUrl, getJson, post } from "@/lib/api";
 import { fmtDur } from "@/lib/derive";
 import { useRun } from "@/lib/use-run";
 import type { LedgerEntry, Mode } from "@/lib/types";
-import { Brand, Dot, MockBanner, Pill, money } from "@/components/ui-bits";
+import { Brand, Ekg, MockBanner, Pill, money } from "@/components/ui-bits";
 import { Timeline } from "./timeline";
 import { CaseGraph } from "./case-graph";
 import { ApprovalCard, ChaosPanel, CostLedger, Receipts, SavingsHero } from "./panels";
@@ -90,7 +90,7 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
             <div className="flex items-baseline gap-2.5">
               <span className="text-[1.25rem] font-semibold tracking-tight">{claim?.id ?? claimId ?? "Claim"}</span>
               {claim && (
-                <span className="text-[0.95rem] text-slate-300">
+                <span className="text-[0.95rem] text-neutral-300">
                   {claim.type} · <span className="num font-medium text-foreground">{money(claim.amount)}</span>
                 </span>
               )}
@@ -114,19 +114,18 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
               {dg && !dg.reachable && <span className="text-muted-foreground">(last known)</span>}
             </Pill>
             <div
-              className={cn(
-                "flex items-center gap-2.5 rounded-lg border px-3.5 py-1.5 transition-colors",
-                down ? "border-crash/60 bg-crash/15" : w.alive ? "border-ok/40 bg-ok/10" : "border-white/10 bg-white/[0.04]",
-              )}
+              className="capsule py-1.5 pr-4"
+              style={{ height: "auto" }}
+              data-tone={down ? "crash" : w.alive ? "ok" : undefined}
               role="status"
               aria-label={down ? `Worker down for ${fmtDur(downFor)}` : w.alive ? `Worker alive, pid ${w.pid}` : "Worker status unknown"}
             >
-              <Dot tone={down ? "crash" : w.alive ? "ok" : "muted"} pulse={w.alive || down} />
+              <Ekg down={!w.alive} className={down ? "text-crash" : w.alive ? "text-ok" : "text-neutral-500"} />
               <div className="leading-tight">
                 <div className={cn("text-[0.95rem] font-bold tracking-wide", down ? "text-red-300" : w.alive ? "text-ok" : "text-muted-foreground")}>
                   WORKER {down ? "DOWN" : w.alive ? "ALIVE" : d.finished ? "IDLE" : "…"}
                 </div>
-                <div className="num font-mono text-[0.75rem] text-slate-300">
+                <div className="num font-mono text-[0.75rem] text-neutral-300">
                   {down ? `pid ${w.pid ?? "?"} · down ${fmtDur(downFor)}` : w.pid ? `pid ${w.pid}` : "no heartbeat"}
                 </div>
               </div>
@@ -151,7 +150,7 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
             )}
             <a
               href="#verify"
-              className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1.5 text-[0.8rem] text-slate-300 outline-none hover:bg-white/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1.5 text-[0.8rem] text-neutral-300 outline-none hover:bg-white/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ScanSearch className="size-3.5" aria-hidden /> Verify
             </a>
@@ -159,7 +158,7 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
               href={snap.nasiko?.sessionUrl ?? NASIKO}
               target="_blank"
               rel="noreferrer"
-              className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1.5 text-[0.8rem] text-slate-300 hover:bg-white/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
+              className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1.5 text-[0.8rem] text-neutral-300 hover:bg-white/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
             >
               Nasiko session <ArrowUpRight className="size-3.5" aria-hidden />
             </a>
@@ -175,13 +174,13 @@ export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }:
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
-            className="overflow-hidden border-b border-crash/50 bg-gradient-to-r from-crash/30 via-crash/15 to-crash/5"
+            className="crash-static overflow-hidden border-b border-crash/50 bg-gradient-to-r from-crash/30 via-crash/15 to-crash/5"
             role="alert"
           >
             <div className="flex flex-wrap items-center gap-x-8 gap-y-2 px-5 py-4">
               <div className="flex items-center gap-4 text-[2.3rem] leading-none font-extrabold tracking-tight text-white">
                 <ServerCrash className="size-10 text-red-300" aria-hidden />
-                <span>
+                <span className="glitch-once inline-block">
                   Worker <span className="text-red-300">DOWN</span>
                 </span>
                 <span className="num rounded-lg bg-black/30 px-3 py-1 font-mono text-red-100">{fmtDur(downFor)}</span>

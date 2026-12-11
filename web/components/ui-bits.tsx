@@ -1,6 +1,5 @@
 // Small shared pieces of the console look: panels, pills, brand.
 import Link from "next/link";
-import { ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export function Panel({
@@ -51,7 +50,7 @@ export function Pill({ tone = "muted", className, children, ...rest }: { tone?: 
 }
 
 export function Dot({ tone, pulse }: { tone: "ok" | "crash" | "run" | "muted"; pulse?: boolean }) {
-  const c = { ok: "bg-ok", crash: "bg-crash", run: "bg-run", muted: "bg-slate-500" }[tone];
+  const c = { ok: "bg-ok", crash: "bg-crash", run: "bg-run", muted: "bg-neutral-500" }[tone];
   return (
     <span className="relative inline-flex size-2.5">
       {pulse && <span className={cn("absolute inline-flex size-full animate-ping rounded-full opacity-60", c)} />}
@@ -62,14 +61,33 @@ export function Dot({ tone, pulse }: { tone: "ok" | "crash" | "run" | "muted"; p
 
 export function Brand() {
   return (
+    // The shield mark lives in the icon rail; the top bar carries the word mark.
     <Link href="/" className="flex items-center gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="Ironclad Claims home">
-      <span className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-brand/25 to-emerald-400/20 ring-1 ring-white/15">
-        <ShieldCheck className="size-[18px] text-brand-soft" aria-hidden />
-      </span>
       <span className="text-[1.05rem] font-semibold tracking-tight">
         Ironclad <span className="text-muted-foreground font-normal">Claims</span>
       </span>
     </Link>
+  );
+}
+
+// Spiral order of the 3x3 LED grid (effects in globals.css: .led, .ekg).
+const LED_ORDER = [0, 1, 2, 7, 8, 3, 6, 5, 4];
+export function Led({ className, big }: { className?: string; big?: boolean }) {
+  return (
+    <span className={cn("led", big && "led-lg", className)} aria-hidden>
+      {LED_ORDER.map((o, i) => (
+        <i key={i} style={{ "--o": o } as React.CSSProperties} />
+      ))}
+    </span>
+  );
+}
+
+/** Worker heartbeat: a moving EKG trace while alive, a flat line when down. */
+export function Ekg({ down, className }: { down?: boolean; className?: string }) {
+  return (
+    <svg viewBox="0 0 64 16" className={cn("ekg", down && "ekg-flat", className)} aria-hidden>
+      <path pathLength={100} d={down ? "M0 8h64" : "M0 8h22l3-6 4 12 3-6h32"} />
+    </svg>
   );
 }
 

@@ -149,7 +149,7 @@ export function CaseGraph({
         {graph && <GraphCanvas data={data} w={size.w} h={size.h} font={font} />}
         {!graph && <div className="grid h-full place-items-center text-muted-foreground">Waiting for the graph service…</div>}
 
-        <ul className="pointer-events-none absolute bottom-3 left-3 flex max-w-[60%] flex-wrap gap-x-3 gap-y-1 rounded-lg bg-black/50 px-2.5 py-1.5 text-[0.72rem] text-slate-300 backdrop-blur">
+        <ul className="pointer-events-none absolute bottom-3 left-3 flex max-w-[60%] flex-wrap gap-x-3 gap-y-1 rounded-lg bg-black/50 px-2.5 py-1.5 text-[0.72rem] text-neutral-300 backdrop-blur">
           {[
             ["Claim", COLOR.Claim],
             ["Person", COLOR.Person],
@@ -194,7 +194,7 @@ function Stage({ label, claims, score, dim, hot }: { label: string; claims: numb
   return (
     <div className={dim ? "opacity-60" : undefined}>
       <div className="text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{label}</div>
-      <div className={`num text-[1.35rem] leading-tight font-bold ${hot ? "text-fraud" : "text-slate-200"}`}>
+      <div className={`num text-[1.35rem] leading-tight font-bold ${hot ? "text-fraud" : "text-neutral-200"}`}>
         {claims} claim{claims === 1 ? "" : "s"} <span className="font-medium text-muted-foreground">·</span> score {score.toFixed(2)}
       </div>
     </div>

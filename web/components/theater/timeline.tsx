@@ -6,7 +6,7 @@ import { motion } from "motion/react";
 import { RotateCcw, Skull } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fmtDur, fmtTok, type Derived, type Segment, type SegKind } from "@/lib/derive";
-import { Panel } from "@/components/ui-bits";
+import { Led, Panel } from "@/components/ui-bits";
 
 const AGENT: Record<string, string> = {
   ingest_claim: "loader · no LLM",
@@ -26,9 +26,9 @@ const BAR: Record<SegKind, string> = {
   failed: "bg-crash/85 text-white",
   interrupted: "hatch-crash text-red-200 ring-1 ring-inset ring-crash/80",
   reexec: "bg-ok text-emerald-950 ring-2 ring-inset ring-white/70",
-  duplicate: "bg-dup text-orange-950",
+  duplicate: "bg-dup text-indigo-950",
   ledger: "bg-ledger text-cyan-950",
-  replayed: "ghost-bar text-slate-200",
+  replayed: "ghost-bar text-neutral-200",
 };
 
 function label(s: Segment): string {
@@ -127,8 +127,8 @@ export function Timeline({ d, now, live }: { d: Derived; now: number; live: bool
             return (
               <div key={l.step} className={cn(ROW, "flex items-center justify-between gap-2 border-t border-white/[0.05]")}>
                 <div className="min-w-0">
-                  <div className={cn("truncate font-mono text-[0.95rem] font-medium", active ? "text-foreground" : "text-slate-300")}>
-                    {active && <span className="mr-1.5 inline-block size-1.5 -translate-y-0.5 rounded-full bg-run" aria-hidden />}
+                  <div className={cn("truncate font-mono text-[0.95rem] font-medium", active ? "text-foreground" : "text-neutral-300")}>
+                    {active && <Led className="mr-2 -translate-y-px text-run" />}
                     {l.step}
                   </div>
                   <div className="truncate text-[0.75rem] text-muted-foreground">{AGENT[l.step]}</div>
@@ -227,7 +227,7 @@ export function Timeline({ d, now, live }: { d: Derived; now: number; live: bool
                         <span className={cn("rounded px-1 text-[0.7rem] font-bold", inside ? "bg-black/20" : "bg-white/15")}>#{s.attempt}</span>
                       )}
                       {!crowded && (
-                        <span className={cn(!inside && s.kind === "replayed" && "text-slate-300 italic", !inside && s.kind === "ledger" && "text-ledger")}>{text}</span>
+                        <span className={cn(!inside && s.kind === "replayed" && "text-neutral-300 italic", !inside && s.kind === "ledger" && "text-ledger")}>{text}</span>
                       )}
                     </span>
                   </motion.div>

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { ArrowRight, ArrowUpRight, Loader2, Network, PlayCircle, ShieldAlert } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Car, FileText, House, Loader2, Network, PlayCircle, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GRAPH, ORCH, getJson, normClaim, normRun, post } from "@/lib/api";
 import { fmtTok } from "@/lib/derive";
@@ -11,12 +11,20 @@ import { MOCK_CLAIMS } from "@/lib/mock";
 import { loadProofs, type Proofs } from "@/lib/proof";
 import type { ClaimSummary, Mode, Run } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { Brand, Dot, MockBanner, Panel, Pill, money } from "@/components/ui-bits";
+import { SearchPill } from "@/components/rail";
+import { BorderBeam } from "@/components/ui/border-beam";
+import { Brand, Dot, Led, MockBanner, Panel, Pill, money } from "@/components/ui-bits";
 
 const REPO = "https://github.com/shokhabbos-mukhammatov/ironclad-claims/blob/main";
 type State = "checking" | "ok" | "warn" | "down";
 type Check = { label: string; state: State; detail: string };
 type Sweep = { wf: string; claimId: string; startedAt: number };
+const FILTERS: { key: string; label: string; test: (c: ClaimSummary) => boolean }[] = [
+  { key: "all", label: "All", test: () => true },
+  { key: "ring", label: "Ring", test: (c) => c.flagged },
+  { key: "open", label: "Open", test: (c) => c.status === "open" },
+  { key: "big", label: "≥ $10k", test: (c) => c.amount >= 10_000 },
+];
 const TONE: Record<State, "ok" | "run" | "crash" | "muted"> = { ok: "ok", warn: "run", down: "crash", checking: "muted" };
 
 // Preflight: everything the live demo depends on, checked from this browser every 5 s.
@@ -75,7 +83,8 @@ function ProofCard({
   tone: string;
 }) {
   return (
-    <div className="flex flex-col rounded-xl border border-white/[0.08] bg-panel/90 px-5 py-4">
+    <div className="relative flex flex-col overflow-hidden rounded-2xl bg-panel px-5 py-4 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)]">
+      {live && <BorderBeam size={90} duration={8} colorFrom="#e78728" colorTo="#34d399" borderWidth={1.5} />}
       <div className="flex items-center gap-2 text-[0.72rem] font-semibold uppercase tracking-[0.12em]">
         {live === null ? (
           <span className="flex items-center gap-1.5 text-muted-foreground">
@@ -91,7 +100,7 @@ function ProofCard({
       </div>
       <div className={cn("num mt-1 text-[3rem] leading-none font-bold tracking-tight", tone)}>{value}</div>
       <div className="mt-1.5 text-[1.05rem] leading-snug font-semibold">{label}</div>
-      <div className="mt-1 flex-1 text-[0.88rem] leading-snug text-slate-300">{sub}</div>
+      <div className="mt-1 flex-1 text-[0.88rem] leading-snug text-neutral-300">{sub}</div>
       <div className="mt-3 flex flex-wrap gap-2">
         {links.map((l) =>
           l.external ? (
@@ -163,7 +172,7 @@ function Headline({ p }: { p: Proofs | null | undefined }) {
         live={p === undefined ? null : !!p?.payout}
         value="1 payout"
         label={p?.payout?.crashed === false ? "exactly once" : "exactly once, through a worker crash"}
-        tone="text-brand-soft"
+        tone="text-foreground"
         sub={
           p?.payout ? (
             <>
@@ -180,7 +189,7 @@ function Headline({ p }: { p: Proofs | null | undefined }) {
   );
 }
 
-export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
+export function ClaimsDesk({ forceMock, focus = null }: { forceMock: boolean; focus?: string | null }) {
   const router = useRouter();
   const [graphUp, setGraphUp] = useState<boolean | null>(forceMock ? false : null);
   const [everUp, setEverUp] = useState(false);
@@ -189,11 +198,15 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
   const [sweeps, setSweeps] = useState<Sweep[]>([]);
   const [proofs, setProofs] = useState<Proofs | null | undefined>(forceMock ? null : undefined);
   const [busy, setBusy] = useState<string | null>(null);
+  const [filter, setFilter] = useState("all");
   const [error, setError] = useState<string | null>(null);
   const checks = usePreflight(!forceMock);
   // Mock only when asked (?mock=1) or when the graph service never answered since this page opened. Once it has
   // answered, an outage shows up red in the preflight instead of silently swapping in simulated runs.
   const mock = forceMock || (!everUp && graphUp === false);
+  const shown = (claims ?? []).filter(FILTERS.find((f) => f.key === filter)!.test);
+  const latest = new Map<string, Run>();
+  for (const r of runs) if (!latest.has(r.claimId)) latest.set(r.claimId, r); // runs are newest first
 
   useEffect(() => {
     if (forceMock) return;
@@ -224,6 +237,12 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
     const id = setInterval(load, 5000);
     return () => clearInterval(id);
   }, [forceMock]);
+
+  // ?focus=<claim> (from Ctrl+K): bring that row into view once the queue has loaded.
+  const loaded = !!claims;
+  useEffect(() => {
+    if (focus && loaded) document.getElementById(`claim-${focus}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [focus, loaded]);
 
   // Headline numbers: measured once on load, then every 30 s (they only change when a run finishes).
   useEffect(() => {
@@ -278,6 +297,7 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-6 py-2.5">
           <Brand />
           <span className="text-[0.85rem] text-muted-foreground">Claims desk</span>
+          <SearchPill />
           {!forceMock && (
             <ul className="ml-auto flex flex-wrap items-center gap-2" aria-label="Preflight checks">
               <li className="text-[0.72rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Preflight</li>
@@ -298,12 +318,12 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
         </div>
       </header>
 
-      <section className="px-6 pt-9 pb-8">
+      <section className="hero-ember px-6 pt-9 pb-8">
         <p className="text-[0.8rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Diagrid · CrewAI · Relate by Neo4j · Nasiko</p>
         <motion.h1 initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="mt-2 max-w-[60rem] text-[2.4rem] leading-[1.1] font-semibold tracking-tight">
           AI agents investigate insurance fraud, get killed mid-investigation, and still finish <span className="text-ok">every claim exactly once</span>.
         </motion.h1>
-        <p className="mt-3 text-[1.05rem] text-slate-300">No claim lost · no LLM work paid twice · no payout made twice — on at-least-once infrastructure.</p>
+        <p className="mt-3 text-[1.05rem] text-neutral-300">No claim lost · no LLM work paid twice · no payout made twice — on at-least-once infrastructure.</p>
         <Headline p={proofs} />
       </section>
 
@@ -314,75 +334,135 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
       )}
 
       <div className="grid grid-cols-12 gap-5 px-6">
-        <Panel title="Claim queue" className="col-span-12 xl:col-span-8" meta={<span className="text-[0.78rem] text-muted-foreground">{claims?.length ?? 0} claims</span>} bodyClassName="p-0">
+        <Panel
+          title="Claim queue"
+          className="col-span-12 xl:col-span-8"
+          meta={
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter claims">
+              {FILTERS.map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  aria-pressed={filter === f.key}
+                  onClick={() => setFilter(f.key)}
+                  className={cn(
+                    "h-8 rounded-full px-3.5 text-[0.8rem] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ember active:scale-[0.97]",
+                    filter === f.key ? "bg-[#fafafa] text-[#0a0a0a]" : "bg-raised text-[#a1a1a1] hover:text-foreground",
+                  )}
+                >
+                  {f.label}
+                  <span className="num ml-1.5 opacity-60">{(claims ?? []).filter(f.test).length}</span>
+                </button>
+              ))}
+            </div>
+          }
+          bodyClassName="p-0"
+        >
           {!claims && (
-            <div className="flex items-center gap-2 px-4 py-6 text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" /> Loading claims…
+            <div className="flex flex-col gap-px p-px" aria-label="Loading claims">
+              {Array.from({ length: 6 }, (_, i) => (
+                <div key={i} className="skeleton h-16" />
+              ))}
             </div>
           )}
           <ul>
-            {claims?.map((c, i) => (
-              <motion.li
-                key={c.id}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: i * 0.03 }}
-                className="flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-white/[0.05] px-4 py-4 last:border-0 hover:bg-white/[0.02]"
-              >
-                <div className="w-24 shrink-0">
-                  <div className="font-mono text-[1rem] font-semibold">{c.id}</div>
-                  <div className="text-[0.78rem] text-muted-foreground capitalize">{c.status.replaceAll("-", " ")}</div>
-                </div>
-                <div className="w-32 shrink-0">
-                  <div className="num text-[1.15rem] font-semibold">{money(c.amount)}</div>
-                  <div className="text-[0.8rem] text-slate-300 capitalize">{c.type}</div>
-                </div>
-                <div className="min-w-[16rem] flex-1">
-                  {c.flagged && (
-                    <Pill tone="ring" className="mb-1">
-                      <ShieldAlert className="size-3.5" aria-hidden /> ring suspected
-                    </Pill>
+            {shown.map((c, i) => {
+              const tier = c.flagged ? "ring" : c.amount >= 25_000 ? "high" : c.amount >= 10_000 ? "med" : "low";
+              const pips = c.amount >= 25_000 ? 3 : c.amount >= 10_000 ? 2 : 1;
+              const Icon = /auto|car|vehicle/i.test(c.type) ? Car : /property|home|house|fire|water/i.test(c.type) ? House : FileText;
+              const last = latest.get(c.id);
+              return (
+                <motion.li
+                  key={c.id}
+                  id={`claim-${c.id}`}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: Math.min(i, 12) * 0.025 }}
+                  className={cn(
+                    "group relative grid scroll-mt-24 grid-cols-[2.5rem_6.5rem_7rem_minmax(0,1fr)_auto] items-center gap-x-4 border-b border-white/[0.05] px-4 py-3 last:border-0 hover:bg-white/[0.025]",
+                    "before:absolute before:inset-y-2 before:left-0 before:w-[2px] before:rounded-full before:bg-ember before:opacity-0 before:transition-opacity hover:before:opacity-100",
+                    focus === c.id && "bg-ember/[0.06] shadow-[inset_0_0_0_1px_rgb(231_135_40/0.35)]",
                   )}
-                  <p className="line-clamp-2 text-[0.9rem] leading-snug text-slate-300">{c.narrative}</p>
-                </div>
-                <div className="flex shrink-0 gap-2">
-                  <Button
-                    size="lg"
-                    className="h-10 px-4 text-[0.9rem] font-semibold"
-                    disabled={!!busy}
-                    onClick={() => investigate(c, "durable")}
-                    aria-label={`Investigate claim ${c.id} with the durable workflow`}
-                  >
-                    {busy === `${c.id}:durable` ? <Loader2 className="size-4 animate-spin" /> : <PlayCircle className="size-4" />}
-                    Investigate <span className="font-normal opacity-70">durable</span>
-                  </Button>
-                  <Button
-                    size="lg"
-                    variant="outline"
-                    className="h-10 px-3 text-[0.9rem]"
-                    disabled={!!busy}
-                    onClick={() => investigate(c, "naive")}
-                    aria-label={`Investigate claim ${c.id} in naive mode, without the idempotency ledger`}
-                  >
-                    {busy === `${c.id}:naive` && <Loader2 className="size-4 animate-spin" />}
-                    naive <span className="font-normal opacity-70">no ledger</span>
-                  </Button>
-                  {c.flagged && (
+                >
+                  <span className={cn("tier-thumb grid size-8 place-items-center", `tier-${tier}`)} title={tier === "ring" ? "suspected fraud ring" : `${tier} value`}>
+                    <Icon className="size-4 text-white/80" aria-hidden />
+                  </span>
+                  <div className="min-w-0">
+                    <div className={cn("font-mono text-[0.95rem] font-semibold", c.flagged && "text-fraud")}>{c.id}</div>
+                    <div className="truncate text-[0.75rem] text-[#8a8a8a] capitalize">{c.status.replaceAll("-", " ")}</div>
+                  </div>
+                  <div>
+                    <div className="num text-[1.05rem] font-semibold">{money(c.amount)}</div>
+                    <div className="mt-1 flex items-center gap-1" aria-label={`value tier ${pips} of 3`}>
+                      {[1, 2, 3].map((k) => (
+                        <span key={k} className={cn("size-1.5 rounded-full", k <= pips ? "bg-white/80" : "bg-white/15")} />
+                      ))}
+                      <span className="ml-1.5 text-[0.72rem] text-[#8a8a8a] capitalize">{c.type}</span>
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="mb-1 flex flex-wrap gap-1.5">
+                      {c.flagged && (
+                        <span className="inline-flex h-6 items-center gap-1 rounded-full bg-black/30 px-2.5 text-[0.72rem] font-medium text-fraud shadow-[inset_0_0_0_1px_rgb(232_121_249/0.4)]">
+                          <ShieldAlert className="size-3.5" aria-hidden /> ring suspected
+                        </span>
+                      )}
+                      {last && (
+                        <Link
+                          href={runHref(last.wf, last.claimId, last.mode)}
+                          className="inline-flex h-6 items-center gap-1 rounded-full bg-black/30 px-2.5 text-[0.72rem] font-medium text-[#a1a1a1] shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)] outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ember"
+                        >
+                          last run · {last.mode} <ArrowRight className="size-3" aria-hidden />
+                        </Link>
+                      )}
+                    </div>
+                    <p className="line-clamp-2 text-[0.88rem] leading-snug text-[#a1a1a1]">{c.narrative}</p>
+                  </div>
+                  <div className="flex shrink-0 gap-2">
                     <Button
                       size="lg"
-                      variant="outline"
-                      className="h-10 border-fraud/50 px-3 text-[0.9rem] text-fuchsia-100 hover:bg-fraud/15"
+                      className="h-9 rounded-full px-4 text-[0.88rem] font-semibold hover:bg-ember-hover active:scale-[0.97]"
                       disabled={!!busy}
-                      onClick={() => sweep(c)}
-                      aria-label={`Sweep the ring of claim ${c.id}: investigate every ring claim in parallel`}
+                      onClick={() => investigate(c, "durable")}
+                      aria-label={`Investigate claim ${c.id} with the durable workflow`}
                     >
-                      {busy === `${c.id}:sweep` ? <Loader2 className="size-4 animate-spin" /> : <Network className="size-4" />}
-                      Sweep ring
+                      {busy === `${c.id}:durable` ? <Loader2 className="size-4 animate-spin" /> : <PlayCircle className="size-4" />}
+                      Investigate <span className="hidden font-normal opacity-70 2xl:inline">durable</span>
                     </Button>
-                  )}
-                </div>
-              </motion.li>
-            ))}
+                    <Button
+                      size="lg"
+                      variant="secondary"
+                      className="h-9 rounded-full bg-raised px-3.5 text-[0.88rem] text-[#a1a1a1] hover:text-foreground active:scale-[0.97]"
+                      disabled={!!busy}
+                      onClick={() => investigate(c, "naive")}
+                      aria-label={`Investigate claim ${c.id} in naive mode, without the idempotency ledger`}
+                    >
+                      {busy === `${c.id}:naive` && <Loader2 className="size-4 animate-spin" />}
+                      naive <span className="hidden font-normal opacity-70 2xl:inline">no ledger</span>
+                    </Button>
+                    {c.flagged && (
+                      <Button
+                        size="lg"
+                        variant="ghost"
+                        className="h-9 rounded-full px-3.5 text-[0.88rem] text-fuchsia-100 ring-1 ring-fraud/50 hover:bg-fraud/15 active:scale-[0.97]"
+                        disabled={!!busy}
+                        onClick={() => sweep(c)}
+                        aria-label={`Sweep the ring of claim ${c.id}: investigate every ring claim in parallel`}
+                      >
+                        {busy === `${c.id}:sweep` ? <Loader2 className="size-4 animate-spin" /> : <Network className="size-4" />}
+                        Sweep ring
+                      </Button>
+                    )}
+                  </div>
+                </motion.li>
+              );
+            })}
+            {claims && shown.length === 0 && (
+              <li className="flex flex-col items-center gap-3 py-10 text-[0.9rem] text-[#8a8a8a]">
+                <Led big className="led-still text-[#5c5c5c]" />
+                No claims match this filter.
+              </li>
+            )}
           </ul>
         </Panel>
 
@@ -457,7 +537,7 @@ export function ClaimsDesk({ forceMock }: { forceMock: boolean }) {
           </Panel>
 
           <Panel title="How to read the theater">
-            <ul className="space-y-2.5 text-[0.9rem] leading-snug text-slate-300">
+            <ul className="space-y-2.5 text-[0.9rem] leading-snug text-neutral-300">
               <li>
                 <span className="mr-2 inline-block h-2.5 w-5 rounded-[3px] bg-ok align-middle" />
                 a step that ran and finished

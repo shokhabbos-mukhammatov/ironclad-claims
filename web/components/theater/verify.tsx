@@ -28,7 +28,7 @@ function Cypher({ query }: { query: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="relative">
-      <pre className="overflow-x-auto rounded-lg bg-black/40 px-3 py-2 pr-11 font-mono text-[0.78rem] leading-relaxed text-slate-200 ring-1 ring-white/[0.06]">{query}</pre>
+      <pre className="overflow-x-auto rounded-lg bg-black/40 px-3 py-2 pr-11 font-mono text-[0.78rem] leading-relaxed text-neutral-200 ring-1 ring-white/[0.06]">{query}</pre>
       <button
         type="button"
         onClick={() => navigator.clipboard?.writeText(query).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)))}
@@ -54,7 +54,7 @@ function Check1({ who, sponsor, tone, children }: { who: string; sponsor: string
 }
 
 const Look = ({ children }: { children: React.ReactNode }) => (
-  <p className="text-[0.85rem] leading-snug text-slate-300">
+  <p className="text-[0.85rem] leading-snug text-neutral-300">
     <span className="font-semibold text-foreground">Look for: </span>
     {children}
   </p>
@@ -92,7 +92,7 @@ export function VerifyPanel({
         <ScanSearch className="size-5 text-brand" aria-hidden />
         <h2 className="text-[0.8rem] font-semibold uppercase tracking-[0.12em] text-brand-soft">Verify it yourself</h2>
         <span className="text-[0.85rem] text-muted-foreground">
-          every number above, checked somewhere this UI does not control · same id everywhere: <span className="font-mono text-slate-300">{wf}</span>
+          every number above, checked somewhere this UI does not control · same id everywhere: <span className="font-mono text-neutral-300">{wf}</span>
         </span>
         {mock && <span className="rounded bg-amber-400 px-1.5 text-[0.75rem] font-bold text-amber-950">simulated run: these links will not find it</span>}
         <span className="ml-auto text-[0.8rem] text-muted-foreground group-open:hidden">show</span>

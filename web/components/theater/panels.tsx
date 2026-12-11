@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils";
 import { fmtDur, fmtTok, type Derived } from "@/lib/derive";
 import type { Decision, DiagridState, Mode, NasikoRun, Payout } from "@/lib/types";
 import { Panel, Pill, money } from "@/components/ui-bits";
+// The beam means "verified: work done once"; it only goes on surfaces that earned it.
+import { BorderBeam } from "@/components/ui/border-beam";
 
 export const usd = (n: number | null | undefined) => (n == null ? "—" : `$${n < 1 ? n.toFixed(3) : n.toFixed(2)}`);
 
@@ -47,6 +49,7 @@ export function Receipts({
   return (
     <Panel
       title="Three-witness receipt"
+      className="relative overflow-hidden"
       meta={
         bad ? (
           <Pill tone="crash">agent work paid twice on {bad} step{bad > 1 ? "s" : ""}</Pill>
@@ -115,7 +118,7 @@ export function Receipts({
                       {w.relateAttempts} attempt{w.relateAttempts > 1 && "s"}
                       {killed > 0 && <span className="text-red-300"> · {killed} killed</span>}
                       {w.ledgerHit && <span className="text-ledger"> · ledger hit</span>}
-                      {replayed && <span className="text-slate-400"> · replayed</span>}
+                      {replayed && <span className="text-neutral-400"> · replayed</span>}
                     </span>
                   ) : (
                     <span className="text-muted-foreground">—</span>
@@ -151,6 +154,7 @@ export function Receipts({
           })}
         </tbody>
       </table>
+      {proofs > 0 && !bad && <BorderBeam size={90} duration={7} colorFrom="#22d3ee" colorTo="#34d399" borderWidth={1.5} />}
     </Panel>
   );
 }
@@ -165,7 +169,7 @@ export function SavingsHero({ d, base, baseRecorded, mode }: { d: Derived; base:
   return (
     <section
       className={cn(
-        "rounded-xl border p-4",
+        "relative overflow-hidden rounded-xl border p-4",
         durable ? "border-ok/35 bg-gradient-to-br from-ok/[0.14] to-ok/[0.02]" : "border-dup/40 bg-gradient-to-br from-dup/[0.14] to-dup/[0.02]",
       )}
       aria-label={durable ? "Tokens saved by durable resume" : "Tokens wasted without the ledger"}
@@ -182,9 +186,9 @@ export function SavingsHero({ d, base, baseRecorded, mode }: { d: Derived; base:
         >
           {tokens.toLocaleString("en-US")}
         </motion.span>
-        {dollars != null && <span className={cn("num text-[1.8rem] font-semibold", durable ? "text-emerald-200" : "text-orange-200")}>{usd(dollars)}</span>}
+        {dollars != null && <span className={cn("num text-[1.8rem] font-semibold", durable ? "text-emerald-200" : "text-indigo-200")}>{usd(dollars)}</span>}
       </div>
-      <p className="mt-2 text-[0.9rem] leading-snug text-slate-300">
+      <p className="mt-2 text-[0.9rem] leading-snug text-neutral-300">
         {durable
           ? t.savedSteps.length
             ? `The ${t.savedSteps.join(", ")} agent turn finished while the worker was dead; the re-executed step reused it from the Relate ledger instead of paying again.`
@@ -210,6 +214,7 @@ export function SavingsHero({ d, base, baseRecorded, mode }: { d: Derived; base:
         {t.source === "nasiko" ? "Measured by Nasiko" : "From Relate attempts (Nasiko unavailable)"}
         {base && ` · compared with ${baseRecorded ? "a recorded" : "the real"} ${otherLabel} run`}
       </div>
+      {durable && tokens > 0 && <BorderBeam size={90} duration={7} colorFrom="#22d3ee" colorTo="#34d399" borderWidth={1.5} />}
     </section>
   );
 }
@@ -235,7 +240,7 @@ function Compare({
       <div className="num mt-0.5 flex flex-wrap items-baseline gap-x-2 text-[1.35rem] leading-tight font-bold">
         <span className={durable ? "text-ok" : "text-dup"}>{fmt(mine)}</span>
         <span className="text-[0.95rem] font-medium text-muted-foreground">vs</span>
-        <span className="text-slate-300">{fmt(other)}</span>
+        <span className="text-neutral-300">{fmt(other)}</span>
       </div>
       <div className="text-[0.72rem] text-muted-foreground">this run vs {otherLabel}</div>
     </div>
@@ -271,7 +276,7 @@ export function CostLedger({
     <Panel title="Cost ledger" meta={<span className="text-[0.75rem] text-muted-foreground">{t.source === "nasiko" ? "Nasiko turns" : "Relate attempts"}</span>}>
       <div className="space-y-2">
         <Bar label="This run" value={t.tokens} max={max} cls={durable ? "bg-ok" : "bg-dup"} extra={t.usd} />
-        {base && <Bar label={`${otherName}${baseRecorded ? " (rec.)" : ""}`} value={base.totals.tokens} max={max} cls="bg-slate-500" extra={base.totals.usd} />}
+        {base && <Bar label={`${otherName}${baseRecorded ? " (rec.)" : ""}`} value={base.totals.tokens} max={max} cls="bg-neutral-500" extra={base.totals.usd} />}
       </div>
       <table className="num mt-3 w-full text-[0.85rem]">
         <thead>
@@ -390,7 +395,7 @@ export function ApprovalCard({
         <Gavel className="mt-0.5 size-5 shrink-0 text-ok" aria-hidden />
         <span>
           <span className="font-semibold">{decision ? decision.outcome.replaceAll("_", " ") : "Decision received"}</span>
-          {decision?.rationale && <span className="text-slate-300"> · {decision.rationale.split(":")[0]}</span>}
+          {decision?.rationale && <span className="text-neutral-300"> · {decision.rationale.split(":")[0]}</span>}
           <span className="text-muted-foreground">
             {" "}
             — delivered as workflow event <span className="font-mono">adjuster_decision</span> after waiting {fmtDur(wait.end - wait.start)}
@@ -423,7 +428,7 @@ export function ApprovalCard({
             Pay {amount != null ? money(amount) : "this claim"}?
           </div>
           <div className="mt-0.5 text-[0.82rem] text-muted-foreground">
-            waiting on event <span className="font-mono text-slate-300">adjuster_decision</span> · escalates to a senior adjuster on timeout
+            waiting on event <span className="font-mono text-neutral-300">adjuster_decision</span> · escalates to a senior adjuster on timeout
           </div>
         </div>
         <div className="text-right">
@@ -434,7 +439,7 @@ export function ApprovalCard({
         </div>
       </div>
       {recommendation?.recommendation && (
-        <p className="mt-3 rounded-lg bg-black/25 px-3 py-2 text-[0.84rem] leading-snug text-slate-200">
+        <p className="mt-3 rounded-lg bg-black/25 px-3 py-2 text-[0.84rem] leading-snug text-neutral-200">
           <span className="font-semibold text-foreground">Fraud Investigator recommends {recommendation.recommendation}</span>
           {recommendation.confidence != null && <span className="text-muted-foreground"> ({Math.round(recommendation.confidence * 100)}%)</span>}
           {recommendation.rationale && <> — {recommendation.rationale}</>}

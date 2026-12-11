@@ -40,9 +40,33 @@ const nodeLabel = (n: NodeObject<N>) => `${n.label}: ${n.caption}`;
 const pointerArea = (n: NodeObject<N>, color: string, ctx: CanvasRenderingContext2D) => {
   ctx.fillStyle = color;
   ctx.beginPath();
-  ctx.arc(n.x ?? 0, n.y ?? 0, 9, 0, 2 * Math.PI);
+  // claim pins: the hit circle also covers the tail
+  if (n.label === "Claim") ctx.arc(n.x ?? 0, (n.y ?? 0) + 5, 14, 0, 2 * Math.PI);
+  else ctx.arc(n.x ?? 0, n.y ?? 0, 9, 0, 2 * Math.PI);
   ctx.fill();
 };
+function pin(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, fill: string, stroke: string, halo?: string) {
+  if (halo) {
+    ctx.beginPath();
+    ctx.arc(x, y, r * 2.2, 0, 2 * Math.PI);
+    ctx.fillStyle = halo;
+    ctx.fill();
+  }
+  ctx.shadowBlur = 0;
+  ctx.beginPath();
+  ctx.moveTo(x, y + r * 2.1); // tail tip, then the head
+  ctx.arc(x, y, r, Math.PI * 0.75, Math.PI * 0.25);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.2, r * 0.22);
+  ctx.strokeStyle = stroke;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.42, 0, 2 * Math.PI);
+  ctx.fillStyle = "#0a0a0a";
+  ctx.fill();
+}
 
 function GraphCanvas({ data, w, h, font }: { data: { nodes: N[]; links: L[] }; w: number; h: number; font: string }) {
   const fgRef = useRef<ForceGraphMethods<N, L> | undefined>(undefined);
@@ -86,6 +110,12 @@ function GraphCanvas({ data, w, h, font }: { data: { nodes: N[]; links: L[] }; w
       if (n.ring) {
         ctx.shadowColor = RING;
         ctx.shadowBlur = 18;
+      }
+      if (n.label === "Claim") {
+        // Claims are map pins (the case graph reads as a map of the ring); ember outline = "you are here".
+        pin(ctx, x, y, r, n.ring ? RING : COLOR.Claim, n.main ? "#e78728" : n.ring ? "#fdf4ff" : "#f8fafc", n.ring ? "rgba(232,121,249,.18)" : undefined);
+        ctx.restore();
+        return;
       }
       ctx.beginPath();
       ctx.arc(x, y, r, 0, 2 * Math.PI);
@@ -147,7 +177,7 @@ function GraphCanvas({ data, w, h, font }: { data: { nodes: N[]; links: L[] }; w
         const r = radius(n, scale);
         // below, above, right, left of the node
         const spots = [
-          [n.x!, n.y! + r + pad + px / 2],
+          [n.x!, n.y! + (n.label === "Claim" ? r * 2.1 : r) + pad + px / 2],
           [n.x!, n.y! - r - pad - px / 2],
           [n.x! + r + pad + w / 2, n.y!],
           [n.x! - r - pad - w / 2, n.y!],

@@ -8,7 +8,7 @@ import { ArrowUpRight, RotateCcw, Skull } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fmtDur, fmtTok, type Segment, type SegKind } from "@/lib/derive";
 import type { ChildStatus, SweepChildView, SweepView } from "@/lib/sweep";
-import { Panel, Pill, money, type Tone } from "@/components/ui-bits";
+import { Led, Panel, Pill, money, type Tone } from "@/components/ui-bits";
 
 // Same palette as the Recovery Theater timeline (components/theater/timeline.tsx).
 const BAR: Record<SegKind, string> = {
@@ -19,9 +19,9 @@ const BAR: Record<SegKind, string> = {
   failed: "bg-crash/85 text-white",
   interrupted: "hatch-crash text-red-200 ring-1 ring-inset ring-crash/80",
   reexec: "bg-ok text-emerald-950 ring-2 ring-inset ring-white/70",
-  duplicate: "bg-dup text-orange-950",
+  duplicate: "bg-dup text-indigo-950",
   ledger: "bg-ledger text-cyan-950 z-10 shadow-[0_0_14px_2px_rgb(34_211_238/0.45)]",
-  replayed: "ghost-bar text-slate-200",
+  replayed: "ghost-bar text-neutral-200",
 };
 const LEGEND: [string, string][] = [
   ["bg-ok", "done"],
@@ -112,6 +112,19 @@ function Bar({ s, pct, w, t0, parent = false }: { s: Segment; pct: (t: number) =
   );
 }
 
+const SEG: Partial<Record<SegKind | "pending", string>> = {
+  done: "done",
+  retry: "done",
+  duplicate: "done",
+  ledger: "ledger",
+  replayed: "replay",
+  running: "run",
+  waiting: "done",
+  reexec: "done",
+  interrupted: "killed",
+  failed: "killed",
+};
+
 function ChildLabel({ c, mock }: { c: SweepChildView; mock: boolean }) {
   const rec = c.recommendation?.replace(/[_-]+/g, " ");
   const href = c.wf ? `/runs/${encodeURIComponent(c.wf)}?claim=${encodeURIComponent(c.claimId)}${mock ? "&mock=1" : ""}` : null;
@@ -122,11 +135,12 @@ function ChildLabel({ c, mock }: { c: SweepChildView; mock: boolean }) {
     >
       <div className="min-w-0">
         <div className="flex items-baseline gap-2">
-          <span className="font-mono text-[1rem] font-semibold text-foreground">{c.claimId}</span>
-          {c.amount != null && <span className="num text-[0.8rem] text-slate-400">{money(c.amount)}</span>}
+          <span className="font-mono text-[1rem] font-semibold whitespace-nowrap text-foreground">{c.claimId}</span>
+          {c.amount != null && <span className="num text-[0.8rem] text-neutral-400">{money(c.amount)}</span>}
         </div>
         <div className="mt-1 flex items-center gap-1.5">
           <Pill tone={STATUS[c.status]} className="px-2 py-0 text-[0.72rem] font-semibold uppercase tracking-wide">
+            {c.status === "running" && <Led className="text-run" />}
             {c.status}
           </Pill>
           {rec && (
@@ -137,6 +151,14 @@ function ChildLabel({ c, mock }: { c: SweepChildView; mock: boolean }) {
         </div>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1">
+        {/* one LED cell per workflow step this child has (or still may) run */}
+          <span className="seg w-16" aria-hidden>
+            {c.d.lanes
+              .filter((l) => l.attempts > 0 || c.status !== "done")
+              .map((l) => (
+                <i key={l.step} data-s={l.segments.at(-1)?.live ? "run" : SEG[l.state]} title={`${l.step}: ${l.state}`} />
+              ))}
+          </span>
         {c.ledgerHits > 0 ? (
           <span className="rounded bg-ledger/15 px-1.5 text-[0.72rem] font-semibold text-ledger" title="Re-executed steps answered by the Relate ledger (0 tokens)">
             {c.ledgerHits} ledger
@@ -149,7 +171,7 @@ function ChildLabel({ c, mock }: { c: SweepChildView; mock: boolean }) {
             href={href}
             aria-label={`Open ${c.claimId} in its Recovery Theater`}
             title={`Open ${c.wf}`}
-            className="grid size-6 place-items-center rounded-md border border-white/10 text-slate-300 outline-none hover:bg-white/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className="grid size-6 place-items-center rounded-md border border-white/10 text-neutral-300 outline-none hover:bg-white/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ArrowUpRight className="size-3.5" aria-hidden />
           </Link>

@@ -11,7 +11,8 @@ import { ORCH, diagridUrl, post } from "@/lib/api";
 import { fmtDur, fmtTok } from "@/lib/derive";
 import { sweepClaim, type Referral, type Sweep, type SweepView as View } from "@/lib/sweep";
 import { useSweep } from "@/lib/use-sweep";
-import { Brand, Dot, MockBanner, Panel, Pill, money } from "@/components/ui-bits";
+import { Brand, Ekg, MockBanner, Panel, Pill, money } from "@/components/ui-bits";
+import { BorderBeam } from "@/components/ui/border-beam";
 import { SweepTimeline } from "./sweep-timeline";
 
 function Stat({ label, value, sub, tone }: { label: string; value: React.ReactNode; sub: string; tone?: string }) {
@@ -19,7 +20,7 @@ function Stat({ label, value, sub, tone }: { label: string; value: React.ReactNo
     <div className="rounded-xl border border-white/[0.08] bg-panel/90 px-4 py-3">
       <div className="text-[0.75rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{label}</div>
       <div className={cn("num mt-0.5 text-[2rem] leading-tight font-bold tracking-tight", tone)}>{value}</div>
-      <div className="text-[0.8rem] text-slate-400">{sub}</div>
+      <div className="text-[0.8rem] text-neutral-400">{sub}</div>
     </div>
   );
 }
@@ -28,12 +29,12 @@ function ReferralCard({ r, v, wf, amounts }: { r: Referral | null; v: View; wf: 
   const claims = r?.claims.length ? r.claims : v.children.map((c) => c.claimId);
   const exposure = claims.reduce((n, id) => n + (amounts[id] ?? 0), 0);
   return (
-    <Panel title="SIU referral" className={cn(r && "border-fraud/40")} bodyClassName="flex flex-col gap-3">
+    <Panel title="SIU referral" className={cn("relative overflow-hidden", r && "border-fraud/40")} bodyClassName="flex flex-col gap-3">
       <div role="status" className="flex items-start gap-3">
         {r ? <FileCheck2 className="mt-0.5 size-9 shrink-0 text-fraud" aria-hidden /> : <Hourglass className="mt-0.5 size-9 shrink-0 text-run" aria-hidden />}
         <div>
           <h3 className="text-[1.35rem] leading-tight font-bold tracking-tight">{r ? "Filed exactly once" : "Pending"}</h3>
-          <p className="text-[0.9rem] text-slate-300">
+          <p className="text-[0.9rem] text-neutral-300">
             {r ? (
               <>
                 one referral for the whole ring · <span className="font-mono break-all text-foreground">{r.id}</span>
@@ -55,7 +56,7 @@ function ReferralCard({ r, v, wf, amounts }: { r: Referral | null; v: View; wf: 
         ))}
       </ul>
       {exposure > 0 && (
-        <div className="text-[0.9rem] text-slate-300">
+        <div className="text-[0.9rem] text-neutral-300">
           Ring exposure <span className="num font-semibold text-foreground">{money(exposure)}</span> across {claims.length} claims
         </div>
       )}
@@ -68,6 +69,7 @@ function ReferralCard({ r, v, wf, amounts }: { r: Referral | null; v: View; wf: 
           </div>
         </div>
       )}
+      {r && <BorderBeam size={90} duration={7} colorFrom="#e879f9" colorTo="#e78728" borderWidth={1.5} />}
     </Panel>
   );
 }
@@ -84,7 +86,7 @@ function RingDecision({ wf, sweep, workerAlive, total }: { wf: string; sweep: Sw
         <Gavel className="mt-0.5 size-5 shrink-0 text-ok" aria-hidden />
         <span>
           <span className="font-semibold">Referral {decided}</span>
-          <span className="text-slate-300">
+          <span className="text-neutral-300">
             {decided === "confirmed" ? ` · all ${total} ring claims denied, no payout` : decided === "dismissed" ? ` · ${total} claims approved, one payout each` : " · nobody answered in time, escalated, no payout"}
           </span>
           <span className="text-muted-foreground"> — one adjuster_decision event for the whole ring</span>
@@ -117,7 +119,7 @@ function RingDecision({ wf, sweep, workerAlive, total }: { wf: string; sweep: Sw
       </div>
       <div className="mt-1 text-[1.15rem] font-semibold">Confirm the SIU referral for all {total} claims?</div>
       <div className="mt-0.5 text-[0.82rem] text-muted-foreground">
-        one event <span className="font-mono text-slate-300">adjuster_decision</span> for the parent workflow · escalates on timeout
+        one event <span className="font-mono text-neutral-300">adjuster_decision</span> for the parent workflow · escalates on timeout
       </div>
       {!workerAlive && <p className="mt-2 text-[0.84rem] text-red-200">Worker is down; the sweep is parked in Diagrid. Decide once it is back.</p>}
       </div>
@@ -143,7 +145,7 @@ function RingDecision({ wf, sweep, workerAlive, total }: { wf: string; sweep: Sw
         </Button>
       </div>
       </div>
-      {msg && <p role="status" className="mt-2 text-[0.84rem] text-slate-300">{msg}</p>}
+      {msg && <p role="status" className="mt-2 text-[0.84rem] text-neutral-300">{msg}</p>}
     </motion.section>
   );
 }
@@ -197,19 +199,18 @@ export function SweepView({ wf, forceMock, claimId: claimParam }: { wf: string; 
               {parent && !parent.reachable && <span className="text-muted-foreground">(last known)</span>}
             </Pill>
             <div
-              className={cn(
-                "flex items-center gap-2.5 rounded-lg border px-3.5 py-1.5 transition-colors",
-                down ? "border-crash/60 bg-crash/15" : w.alive ? "border-ok/40 bg-ok/10" : "border-white/10 bg-white/[0.04]",
-              )}
+              className="capsule py-1.5 pr-4"
+              style={{ height: "auto" }}
+              data-tone={down ? "crash" : w.alive ? "ok" : undefined}
               role="status"
               aria-label={down ? `Worker down for ${fmtDur(downFor)}` : w.alive ? `Worker alive, pid ${w.pid}` : "Worker status unknown"}
             >
-              <Dot tone={down ? "crash" : w.alive ? "ok" : "muted"} pulse={w.alive || down} />
+              <Ekg down={!w.alive} className={down ? "text-crash" : w.alive ? "text-ok" : "text-neutral-500"} />
               <div className="leading-tight">
                 <div className={cn("text-[0.95rem] font-bold tracking-wide", down ? "text-red-300" : w.alive ? "text-ok" : "text-muted-foreground")}>
                   WORKER {down || (!w.alive && w.pid) ? "DOWN" : w.alive ? "ALIVE" : "…"}
                 </div>
-                <div className="num font-mono text-[0.75rem] text-slate-300">
+                <div className="num font-mono text-[0.75rem] text-neutral-300">
                   {down ? `pid ${w.pid ?? "?"} · down ${fmtDur(downFor)}` : w.pid ? `pid ${w.pid}` : "no heartbeat"}
                 </div>
               </div>
@@ -233,13 +234,13 @@ export function SweepView({ wf, forceMock, claimId: claimParam }: { wf: string; 
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
-            className="overflow-hidden border-b border-crash/50 bg-gradient-to-r from-crash/30 via-crash/15 to-crash/5"
+            className="crash-static overflow-hidden border-b border-crash/50 bg-gradient-to-r from-crash/30 via-crash/15 to-crash/5"
             role="alert"
           >
             <div className="flex flex-wrap items-center gap-x-8 gap-y-2 px-5 py-4">
               <div className="flex items-center gap-4 text-[2rem] leading-none font-extrabold tracking-tight text-white">
                 <ServerCrash className="size-9 text-red-300" aria-hidden />
-                <span>
+                <span className="glitch-once inline-block">
                   Worker <span className="text-red-300">DOWN</span>
                 </span>
                 <span className="num rounded-lg bg-black/30 px-3 py-1 font-mono text-red-100">{fmtDur(downFor)}</span>
@@ -297,7 +298,7 @@ export function SweepView({ wf, forceMock, claimId: claimParam }: { wf: string; 
                 </>
               )}
             </h2>
-            <p className="text-[0.9rem] text-slate-300">
+            <p className="text-[0.9rem] text-neutral-300">
               {error.kind === "unreachable"
                 ? `${error.message}. ${sweep ? "Showing the last data received; " : ""}no mock data is shown. Still retrying every 2 s.`
                 : "Still polling every 2 s: this page lights up as soon as GET /sweeps/{wf} answers."}
