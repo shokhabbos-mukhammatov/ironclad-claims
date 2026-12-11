@@ -5,6 +5,7 @@
                                     # show the agent still finished and wrote the ledger
     uv run python verify.py offline # no LLM: title format + tool routing (gateway / refusal / fallback)
     uv run python verify.py mcp     # one intake call (~$0.02): tools via Nasiko's MCP gateway, spans in Nasiko
+    uv run python verify.py parallel [5]  # 5 concurrent intake calls (~$0.10): all must reach Nasiko
 """
 
 import json
@@ -33,7 +34,7 @@ def nasiko_turns(session_id: str) -> list:
     if r.status_code != 200:
         return [f"HTTP {r.status_code}: {r.text[:200]}"]
     body = r.json()
-    return body.get("data", body) if isinstance(body, dict) else body
+    return (body.get("turns") or body.get("data") or []) if isinstance(body, dict) else body
 
 
 def roles() -> None:
@@ -134,6 +135,39 @@ def mcp(role: str = "intake", claim: str = "CLM-1003") -> None:
     assert res["tools"]["via"] == "nasiko-mcp" and res["tools"]["mcp"] > 0 and not res["tools"]["fallback"], res["tools"]
 
 
+def parallel(n: str = "5") -> None:
+    """N concurrent intake calls (~$0.02 each) from one process, as the ring sweep does: every call must
+    reach Nasiko (its trace id appears as a turn's flow id in Nasiko) and answer."""
+    import threading
+
+    claims = ["CLM-1001", "CLM-1003", "CLM-1005", "CLM-1007", "CLM-1008", "CLM-1010", "CLM-1014", "CLM-1016"][: int(n)]
+    stamp = int(time.time())
+    out: dict = {}
+    gate = threading.Barrier(len(claims))
+
+    def call(claim: str) -> None:
+        gate.wait()  # release all threads at once
+        t0 = time.time()
+        try:
+            res = client.run_agent("intake", wf=f"parallel-{stamp}-{claim}", claim_id=claim, payload={}, idem_key=None)
+            out[claim] = (round(time.time() - t0, 1), res["traceId"], res["sessionId"], res["tools"])
+        except Exception as e:  # noqa: BLE001
+            out[claim] = (round(time.time() - t0, 1), None, None, f"{type(e).__name__}: {e}")
+
+    threads = [threading.Thread(target=call, args=(c,)) for c in claims]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    missing = []
+    for claim, (secs, trace, session, tools) in out.items():
+        turns = nasiko_turns(session) if session else []
+        flows = {t.get("flow_id") for t in turns if isinstance(t, dict)}
+        seen = trace in flows
+        missing += [] if seen else [claim]
+        print(f"{claim}: {secs:5.1f}s trace={trace} in Nasiko={seen} tools={tools}")
+    assert not missing, f"calls that never reached Nasiko: {missing}"
+    print(f"all {len(claims)} concurrent calls reached Nasiko and answered")
+
+
 def offline() -> None:
     """No LLM, no Nasiko: the turn title stays parseable by graph/app.py, and turn tools route
     gateway -> policy refusal / direct-graph fallback as designed (needs the graph on :7400)."""
@@ -174,4 +208,4 @@ def offline() -> None:
 
 if __name__ == "__main__":
     cmd, *rest = sys.argv[1:] or ["roles"]
-    {"roles": roles, "kill": kill, "offline": offline, "mcp": mcp}[cmd](*rest)
+    {"roles": roles, "kill": kill, "offline": offline, "mcp": mcp, "parallel": parallel}[cmd](*rest)

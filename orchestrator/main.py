@@ -67,7 +67,12 @@ def graph(method: str, path: str, body: dict | None = None, ok404: bool = False)
 if AGENTS_MODE in ("local", "nasiko"):
     sys.path.insert(0, os.getenv("IRONCLAD_AGENTS_DIR", os.path.join(os.path.dirname(__file__), "..", "agents")))
     from client import run_agent  # noqa: E402  (agents/client.py, written by the agents workstream)
+    from client import nasiko_turn_seen as _nasiko_turn_seen  # noqa: E402
+    # Only Nasiko-hosted agents leave a turn record we can ask about; local agents don't.
+    nasiko_turn_seen = _nasiko_turn_seen if AGENTS_MODE == "nasiko" else None
 else:
+    nasiko_turn_seen = None
+
     def run_agent(role, *, wf, claim_id, payload, idem_key, timeout_s=300, **_):
         """Stub used until the real agents exist: runs in-process, so a crash kills it too."""
         delay = {"intake": 3, "investigator": 15, "communicator": 3}[role]
@@ -88,7 +93,9 @@ def agent_step(inp: dict, step: str, role: str, payload: dict) -> tuple[dict, di
     """Run an agent at most once per (run, step) in durable mode; always re-run in naive mode."""
     key = f"{inp['wf']}:{step}"
     if inp["mode"] == "durable":
-        deadline = time.time() + LEDGER_WAIT_S
+        waiting_since = time.time()
+        deadline = waiting_since + LEDGER_WAIT_S
+        last_check = 0.0
         while True:
             led = graph("POST", "/ledger/claim", {"key": key, "owner": OWNER})
             if led["status"] == "done":
@@ -99,6 +106,15 @@ def agent_step(inp: dict, step: str, role: str, payload: dict) -> tuple[dict, di
             if time.time() > deadline:
                 log(f"{step}: agent from {led.get('owner')} never finished, running it again")
                 break
+            # If Nasiko has no turn for this key, the dead worker's call never reached an agent and nothing
+            # will ever complete the ledger: run it again now instead of waiting out LEDGER_WAIT_S.
+            # Nasiko lists a turn a few seconds after it starts, so only ask about calls older than ~20 s.
+            claimed_at = (led.get("createdAt") or waiting_since * 1000) / 1000
+            if nasiko_turn_seen and time.time() - claimed_at > 20 and time.time() - last_check > 8:
+                last_check = time.time()
+                if nasiko_turn_seen(inp["wf"], key) is False:
+                    log(f"{step}: no agent ever received the call from {led.get('owner')}; running it again now")
+                    break
             log(f"{step}: agent started by {led.get('owner')} is still working, waiting for its result")
             time.sleep(2)
     with chaos_lock:

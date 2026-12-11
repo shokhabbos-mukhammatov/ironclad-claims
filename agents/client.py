@@ -19,13 +19,17 @@ import os
 import pathlib
 import re
 import threading
+import time
 import uuid
 
 import httpx
 
 ROLES = ("intake", "investigator", "communicator")
 HERE = pathlib.Path(__file__).resolve().parent
-NASIKO_URL = os.getenv("NASIKO_URL", "http://localhost:8080").rstrip("/")
+# 127.0.0.1, not "localhost": on Windows "localhost" resolves to ::1 first, so every call depends on
+# Docker Desktop's IPv6 port forward and only falls back to IPv4 after a failed connect.
+NASIKO_URL = os.getenv("NASIKO_URL", "http://127.0.0.1:8080").rstrip("/")
+NASIKO_UI_URL = os.getenv("NASIKO_UI_URL", "http://localhost:8080").rstrip("/")  # links people open (their login)
 LOCAL_URL = os.getenv("IRONCLAD_AGENTS_URL", "http://127.0.0.1:8100").rstrip("/")
 NASIKO_ENV_FILE = pathlib.Path(os.getenv("NASIKO_ENV_FILE", HERE.parent.parent / "nasiko" / ".env"))
 AGENTS_FILE = HERE / "deployed_agents.json"  # written by deploy.py: {role: agent uuid}
@@ -33,6 +37,13 @@ AGENTS_FILE = HERE / "deployed_agents.json"  # written by deploy.py: {role: agen
 _lock = threading.Lock()
 _token: str | None = None
 _agent_ids: dict[str, str] = {}
+# One thread-safe client for every Nasiko call (parallel ring-sweep investigations share it). A stuck
+# connect or a full pool raises within seconds, so the Dapr activity fails and is retried instead of
+# hanging; the read timeout is per call (an investigation takes minutes). No keep-alive: a fresh
+# connection per call costs ~20 ms locally and never sends a turn on a connection the server closed.
+CONNECT_TIMEOUT_S = 5.0
+_http = httpx.Client(timeout=httpx.Timeout(10.0, connect=CONNECT_TIMEOUT_S, pool=10.0),
+                     limits=httpx.Limits(max_connections=64, max_keepalive_connections=0))
 
 
 class AgentError(RuntimeError):
@@ -53,18 +64,26 @@ def _env_file_value(name: str) -> str | None:
     return None
 
 
-def _login(force: bool = False) -> str:
+def _login(stale: str | None = None) -> str:
     """Session JWT from POST /api/auth/login. Test credentials of the local Nasiko stack, read from
-    NASIKO_USERNAME/NASIKO_PASSWORD or nasiko/.env (ADMIN_USERNAME/ADMIN_PASSWORD); never logged."""
+    NASIKO_USERNAME/NASIKO_PASSWORD or nasiko/.env (ADMIN_USERNAME/ADMIN_PASSWORD); never logged.
+
+    Single-flight: a cached token is returned without taking the lock, concurrent first callers share
+    one login, and after a 401 (`stale` = the rejected token) only the first caller logs in again; the
+    others reuse its new token. Nasiko allows 30 sign-ins per account per window, and every process
+    here signs in as the same account, so a login per thread after the 1-hour token expiry would 429."""
     global _token
+    tok = _token
+    if tok and tok != stale:
+        return tok
     with _lock:
-        if _token and not force:
+        if _token and _token != stale:
             return _token
         user = os.getenv("NASIKO_USERNAME") or _env_file_value("ADMIN_USERNAME")
         pw = os.getenv("NASIKO_PASSWORD") or _env_file_value("ADMIN_PASSWORD")
         if not user or not pw:
             raise RuntimeError(f"Nasiko credentials not found (env or {NASIKO_ENV_FILE})")
-        r = httpx.post(f"{NASIKO_URL}/api/auth/login", json={"username": user, "password": pw}, timeout=30)
+        r = _http.post(f"{NASIKO_URL}/api/auth/login", json={"username": user, "password": pw})
         if r.status_code != 200:
             raise RuntimeError(f"Nasiko login failed: HTTP {r.status_code}")  # body may echo nothing useful
         _token = r.json()["token"]
@@ -72,12 +91,13 @@ def _login(force: bool = False) -> str:
 
 
 def nasiko_request(method: str, path: str, **kw) -> httpx.Response:
-    """Authenticated call to the Nasiko API; re-logs in once on 401."""
-    for attempt in (0, 1):
-        headers = {**kw.pop("headers", {}), "Authorization": f"Bearer {_login(force=attempt == 1)}"}
-        r = httpx.request(method, f"{NASIKO_URL}{path}", headers=headers, **kw)
-        if r.status_code != 401:
-            return r
+    """Authenticated call to the Nasiko API; logs in again once on 401 (same headers on the retry)."""
+    headers = kw.pop("headers", None) or {}
+    tok = _login()
+    r = _http.request(method, f"{NASIKO_URL}{path}", headers={**headers, "Authorization": f"Bearer {tok}"}, **kw)
+    if r.status_code == 401:
+        tok = _login(stale=tok)
+        r = _http.request(method, f"{NASIKO_URL}{path}", headers={**headers, "Authorization": f"Bearer {tok}"}, **kw)
     return r
 
 
@@ -103,6 +123,22 @@ def agent_id(role: str) -> str:
 
 def session_id_for(wf: str) -> str:
     return "ironclad-" + re.sub(r"[^A-Za-z0-9_.:-]", "-", wf)[:100]
+
+
+def nasiko_turn_seen(wf: str, idem_key: str) -> bool | None:
+    """Did any agent receive the call for this idempotency key? True when Nasiko lists a turn of the wf's
+    session whose title carries `idemKey=<key>`; False when it lists none, i.e. the call never reached
+    an agent and a restarted step has nothing to wait for. Nasiko lists a turn once its first LLM call
+    is priced, a few seconds in, so ask only about a call made more than ~20 s ago. None when Nasiko
+    cannot be asked (then keep waiting)."""
+    try:
+        r = nasiko_request("GET", f"/api/observability/session/{session_id_for(wf)}/turns", timeout=10)
+    except httpx.HTTPError:
+        return None
+    if r.status_code != 200:
+        return None
+    marker = f"idemKey={idem_key}"
+    return any(marker in (t.get("title") or "").split("\n", 1)[0].split() for t in r.json().get("turns") or [])
 
 
 def turn_title(role: str, claim_id: str, wf: str, idem_key: str | None, step: str | None = None,
@@ -143,14 +179,19 @@ def run_agent(role: str, *, wf: str, claim_id: str, payload: dict, idem_key: str
         },
     }
     headers = {"traceparent": traceparent, "content-type": "application/json"}
-    timeout = httpx.Timeout(timeout_s, connect=10)
+    timeout = httpx.Timeout(timeout_s, connect=CONNECT_TIMEOUT_S, pool=10.0)
     nasiko_url = None
+    t0 = time.monotonic()
+    # One line per call, before it leaves this process: the trace id is the Nasiko flow id, so a call
+    # that never reaches Nasiko is visible as a "sending" line with no matching turn.
+    print(f">>> agents: sending {role} wf={wf} trace={trace_id}", flush=True)
     if _mode() == "local":
-        r = httpx.post(f"{LOCAL_URL}/", json=rpc, headers=headers, timeout=timeout)
+        r = _http.post(f"{LOCAL_URL}/", json=rpc, headers=headers, timeout=timeout)
     else:
         aid = agent_id(role)
         r = nasiko_request("POST", f"/api/agents/{aid}", json=rpc, headers=headers, timeout=timeout)
-        nasiko_url = f"{NASIKO_URL}/sessions/{session_id}"  # dashboard page of this wf's session
+        nasiko_url = f"{NASIKO_UI_URL}/sessions/{session_id}"  # dashboard page of this wf's session
+    print(f">>> agents: {role} wf={wf} answered HTTP {r.status_code} in {time.monotonic() - t0:.1f}s", flush=True)
     r.raise_for_status()
     env = _parse_reply(r.json(), role)
     return {
