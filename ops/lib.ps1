@@ -110,7 +110,7 @@ function Get-NasikoState {
     @{ bad = $bad; services = $services; agents = $agents; running = $running }
 }
 
-# TEAM.md rule 2. Returns $true when this call created the lease (the caller must release it),
+# Backend lease (one actor changes live state at a time). Returns $true when this call created the lease (the caller must release it),
 # $false when $Owner already holds it (an outer script took it).
 function Enter-Lease([string]$Owner, [string]$Purpose) {
     while ($true) {
@@ -125,7 +125,7 @@ function Enter-Lease([string]$Owner, [string]$Purpose) {
             if ($held.StartsWith("$Owner |")) { return $false }
             $age = ((Get-Date) - (Get-Item $LeaseFile).LastWriteTime).TotalMinutes
             if ($age -gt 20) {
-                Write-Host "taking over a stale lease ($([int]$age) min old): $($held.Trim()) -- note it on TEAM.md" -ForegroundColor Yellow
+                Write-Host "taking over a stale lease ($([int]$age) min old): $($held.Trim())" -ForegroundColor Yellow
                 Remove-Item $LeaseFile -Force; continue
             }
             Write-Host "lease held ($($held.Trim())); waiting 30 s"; Start-Sleep -Seconds 30

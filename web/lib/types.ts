@@ -1,4 +1,4 @@
-// Shapes from CONTRACT.md (graph service :7400, orchestrator :8002), after normalization (timestamps -> epoch ms).
+// Shapes served by the graph service (:7400) and the orchestrator (:8002), after normalization (timestamps -> epoch ms).
 
 export const STEPS = [
   "ingest_claim",

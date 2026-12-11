@@ -1,7 +1,7 @@
 // Failure-mode scenario suite on the REAL system (Diagrid, Nasiko, Relate, UI). Each scenario drives the
 // Recovery Theater in Edge, records a captioned video + screenshots, asserts the outcome through the
 // backends' own records (Relate timeline, Nasiko turns, Diagrid run history) and writes its row to RESULTS.json.
-// It takes the backend lease itself (TEAM.md rule 2) and always leaves the normal orchestrator running.
+// It takes the backend lease itself (one actor changes live state at a time) and always leaves the normal orchestrator running.
 //
 // node scenarios.mjs --scenario=<name> [--claim=CLM-…] [--reset] [--headed] [--video=false]       node scenarios.mjs --list
 import fs from "node:fs";
@@ -421,7 +421,7 @@ const SCENARIOS = [
 
 // ---------------------------------------------------------------- runner
 
-/** Leave the system as TEAM.md requires: no armed chaos, normal orchestrator (dev.yaml: 600 s, nasiko) alive. */
+/** Leave the system as the next run expects: no armed chaos, normal orchestrator (dev.yaml: 600 s, nasiko) alive. */
 async function restoreNormal(sc, state) {
   if (state.rateArmed) await api("POST", `${ORCH}/chaos/rate-limit`, { count: 0 }).catch(() => {});
   let w = await workerStatus().catch(() => ({}));

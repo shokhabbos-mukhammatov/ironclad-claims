@@ -42,7 +42,7 @@ export const workerStatus = () => api("GET", `${GRAPH}/worker/status`);
 export const runStatus = (wf) => api("GET", `${ORCH}/runs/${encodeURIComponent(wf)}`, undefined, 5000);
 export const nasiko = (wf) => api("GET", `${GRAPH}/runs/${encodeURIComponent(wf)}/nasiko`, undefined, 30000);
 
-/** Start the orchestrator the only way that survives on Windows (TEAM.md rule 3). `yaml` = a dev run file, default dev.yaml. */
+/** Start the orchestrator the only way that survives on Windows: a detached Start-Process (a child of node dies silently). `yaml` = a dev run file, default dev.yaml. */
 export function startWorker(tag = stamp, yaml) {
   const q = (p) => `'${p.replace(/'/g, "''")}'`;
   const argList = ["'-NoProfile'", "'-ExecutionPolicy'", "'Bypass'", "'-File'", q(path.join(ROOT, "orchestrator", "run.ps1")),
@@ -102,7 +102,7 @@ export async function diagridRun(wf) {
     consoleUrl: `https://catalyst.diagrid.io/workflows/ironclad-orchestrator/${wf}?project=default` };
 }
 
-// ---------------------------------------------------------------- backend lease (TEAM.md rule 2)
+// ---------------------------------------------------------------- backend lease: one actor changes live state at a time
 const LEASE = path.join(ROOT, "..", "ironclad-data", "backend.lease");
 export async function acquireLease(owner, purpose) {
   for (;;) {
@@ -114,7 +114,7 @@ export async function acquireLease(owner, purpose) {
     let held = "";
     try { held = fs.readFileSync(LEASE, "utf8").trim(); } catch { continue; } // released meanwhile: retry now
     const started = Date.parse(held.split("|").pop());
-    if (Date.now() - started > 20 * 60000) throw new Error(`stale lease (${held}): take it over by hand and note it on TEAM.md`);
+    if (Date.now() - started > 20 * 60000) throw new Error(`stale lease (${held}): delete the lease file by hand if its owner is gone`);
     log(`lease held (${held}); waiting 30 s`);
     await sleep(30000);
   }

@@ -23,7 +23,7 @@ function Start-Logged([string]$Name, [string]$Exe, [string[]]$ArgList, [string]$
         -RedirectStandardOutput $out -RedirectStandardError $err
     Write-Host "  started $Name (launcher pid $($p.Id)), log $out"
 }
-# TEAM.md rule 3: a run.ps1 under Start-Process (a detached node child dies silently on Windows).
+# Start the orchestrator as a run.ps1 under Start-Process (a detached node child dies silently on Windows).
 function Start-RunPs1([string]$Name) {
     Start-Logged $Name 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$($Svc[$Name].run)`"") (Split-Path $Svc[$Name].run)
 }

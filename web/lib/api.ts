@@ -156,7 +156,7 @@ export async function fetchTimeline(wf: string): Promise<TimelineData> {
 
 /** Evidence/Decision nodes from other runs of the same claim are dropped: the panel shows this run's case file. */
 export async function fetchGraph(claimId: string, wf?: string): Promise<CaseGraph> {
-  // hops=4 reaches resolved phone/address variants (SAME_AS hops), see graph/README.md.
+  // hops=4 reaches resolved phone/address variants: claim -> person/phone -> SAME_AS -> variant -> other claim.
   const g = await getJson<Raw>(`${GRAPH}/claims/${encodeURIComponent(claimId)}/graph?hops=4`);
   const nodes = (Array.isArray(g?.nodes) ? (g.nodes as Raw[]) : []).map((n) => ({
     id: str(n.id),

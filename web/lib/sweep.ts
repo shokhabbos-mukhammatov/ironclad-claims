@@ -41,7 +41,7 @@ const obj = (v: unknown): Raw => (v && typeof v === "object" ? (v as Raw) : {});
 const idOf = (v: unknown) => String(typeof v === "object" && v ? ((v as Raw).claimId ?? (v as Raw).id ?? "") : (v ?? ""));
 
 /**
- * The ONLY parser of GET :7400/sweeps/{wf}. Built against the shape proposed in TEAM.md:
+ * The ONLY parser of GET :7400/sweeps/{wf}. Built against the graph service's sweep response:
  *   {sweep: {wf, claimId, startedAt}, members: [claimId], children: [{wf, claimId}],
  *    referral: {id, wf, claims: [claimId], createdAt, duplicateAttempts} | null, chaos: [{kind, detail, wf, ts}]}
  * Also reads the graph service's in-progress variant: {parent: {wf, claimId, startedAt, members, ringKey},
