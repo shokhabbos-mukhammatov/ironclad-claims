@@ -1,0 +1,222 @@
+"use client";
+import Link from "next/link";
+import { useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { ArrowUpRight, ChevronLeft, RotateCcw, ServerCrash } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { NASIKO, diagridUrl } from "@/lib/api";
+import { fmtDur } from "@/lib/derive";
+import { useRun } from "@/lib/use-run";
+import type { LedgerEntry, Mode } from "@/lib/types";
+import { Brand, Dot, Pill, money } from "@/components/ui-bits";
+import { Timeline } from "./timeline";
+import { CaseGraph } from "./case-graph";
+import { ApprovalCard, ChaosPanel, CostLedger, Receipts } from "./panels";
+
+function investigatorResult(ledger: LedgerEntry[], wf: string) {
+  try {
+    const raw = ledger.find((l) => l.key === `${wf}:investigate`)?.resultJson;
+    return raw ? (JSON.parse(raw) as { recommendation?: string; rationale?: string; confidence?: number }) : null;
+  } catch {
+    return null; // resultJson is free-form
+  }
+}
+
+export function Theater({ wf, forceMock, mode: modeParam, claimId: claimParam }: { wf: string; forceMock: boolean; mode: Mode | null; claimId: string | null }) {
+  const { phase, fallback, snap, now, derived: d, baselineDerived, graphAtCrash, actions, claimId } = useRun(wf, {
+    forceMock,
+    mode: modeParam,
+    claimId: claimParam,
+  });
+  const [toast, setToast] = useState<string | null>(null);
+  const say = async (p: Promise<string>) => {
+    const msg = await p;
+    setToast(msg);
+    setTimeout(() => setToast((t) => (t === msg ? null : t)), 5000);
+  };
+
+  const mode: Mode = snap.run?.mode ?? modeParam ?? "durable";
+  const w = snap.worker;
+  const lastCrash = d.crashes[d.crashes.length - 1];
+  const down = !w.alive && !d.finished && phase !== "probing" && d.lanes.some((l) => l.attempts > 0);
+  const downFor = now - (w.downSince ?? lastCrash?.at ?? now);
+  const justBack = !down && lastCrash?.restartAt != null && now - lastCrash.restartAt < 9000;
+  const dg = snap.diagrid;
+  const dgStatus = dg?.status ?? (phase === "probing" ? "…" : "UNKNOWN");
+  const claim = snap.claim;
+  const resumedAt = lastCrash?.restartAt != null ? d.lanes.find((l) => l.segments.some((s) => s.start >= lastCrash.restartAt! && s.kind !== "replayed"))?.step : null;
+
+  return (
+    <main className="min-h-screen pb-10">
+      {/* top bar */}
+      <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-canvas/85 backdrop-blur-md">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-5 py-3">
+          <Brand />
+          <Link href={phase === "mock" ? "/?mock=1" : "/"} className="flex items-center gap-1 rounded text-[0.85rem] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none">
+            <ChevronLeft className="size-4" aria-hidden /> Claims desk
+          </Link>
+          <div className="h-6 w-px bg-white/10" />
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-2.5">
+              <span className="text-[1.25rem] font-semibold tracking-tight">{claim?.id ?? claimId ?? "Claim"}</span>
+              {claim && (
+                <span className="text-[0.95rem] text-slate-300">
+                  {claim.type} · <span className="num font-medium text-foreground">{money(claim.amount)}</span>
+                </span>
+              )}
+              {claim?.flagged && <Pill tone="ring">ring suspected</Pill>}
+            </div>
+            <div className="truncate font-mono text-[0.78rem] text-muted-foreground">{wf}</div>
+          </div>
+
+          <div className="ml-auto flex flex-wrap items-center gap-2.5">
+            {phase === "mock" && (
+              <Pill tone="bright" title={fallback ? "Backends unreachable: scripted demo stream" : "?mock=1"}>
+                MOCK{fallback ? " · backend offline" : ""}
+              </Pill>
+            )}
+            <Pill tone={mode === "durable" ? "ok" : "dup"} className="uppercase tracking-wider">
+              {mode}
+            </Pill>
+            <Pill tone={/complet/i.test(dgStatus) ? "ok" : /fail|terminat/i.test(dgStatus) ? "crash" : "bright"} title="Workflow status from Diagrid Catalyst (via the orchestrator)">
+              Diagrid · {dgStatus}
+              {dg && !dg.reachable && <span className="text-muted-foreground">(last known)</span>}
+            </Pill>
+            <div
+              className={cn(
+                "flex items-center gap-2.5 rounded-lg border px-3.5 py-1.5 transition-colors",
+                down ? "border-crash/60 bg-crash/15" : w.alive ? "border-ok/40 bg-ok/10" : "border-white/10 bg-white/[0.04]",
+              )}
+              role="status"
+              aria-label={down ? `Worker down for ${fmtDur(downFor)}` : w.alive ? `Worker alive, pid ${w.pid}` : "Worker status unknown"}
+            >
+              <Dot tone={down ? "crash" : w.alive ? "ok" : "muted"} pulse={w.alive || down} />
+              <div className="leading-tight">
+                <div className={cn("text-[0.95rem] font-bold tracking-wide", down ? "text-red-300" : w.alive ? "text-ok" : "text-muted-foreground")}>
+                  WORKER {down ? "DOWN" : w.alive ? "ALIVE" : d.finished ? "IDLE" : "…"}
+                </div>
+                <div className="num font-mono text-[0.75rem] text-slate-300">
+                  {down ? `pid ${w.pid ?? "?"} · down ${fmtDur(downFor)}` : w.pid ? `pid ${w.pid}` : "no heartbeat"}
+                </div>
+              </div>
+            </div>
+            <a
+              href={diagridUrl(wf)}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1.5 text-[0.8rem] text-slate-300 hover:bg-white/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
+            >
+              Diagrid console <ArrowUpRight className="size-3.5" aria-hidden />
+            </a>
+            <a
+              href={NASIKO}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1.5 text-[0.8rem] text-slate-300 hover:bg-white/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
+            >
+              Nasiko traces <ArrowUpRight className="size-3.5" aria-hidden />
+            </a>
+          </div>
+        </div>
+      </header>
+
+      {/* crash / recovery banner */}
+      <AnimatePresence>
+        {down && (
+          <motion.div
+            key="down"
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            className="overflow-hidden border-b border-crash/50 bg-gradient-to-r from-crash/30 via-crash/15 to-crash/5"
+            role="alert"
+          >
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-3">
+              <div className="flex items-center gap-3 text-[1.35rem] font-bold tracking-tight text-red-100">
+                <ServerCrash className="size-6 text-red-300" aria-hidden />
+                Worker DOWN <span className="num font-mono">{fmtDur(downFor)}</span>
+                <span className="text-red-300">—</span> workflow{" "}
+                <span className="rounded bg-white/10 px-2 py-0.5 text-foreground">{/complet/i.test(dgStatus) ? dgStatus : "RUNNING"}</span>
+              </div>
+              <div className="text-[0.92rem] text-red-100/85">
+                {lastCrash ? `${lastCrash.detail}. ` : ""}Diagrid holds the workflow state; this screen is fed by the graph service, which never died.
+              </div>
+            </div>
+          </motion.div>
+        )}
+        {justBack && (
+          <motion.div
+            key="back"
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            className="overflow-hidden border-b border-ok/40 bg-gradient-to-r from-ok/20 via-ok/10 to-transparent"
+            role="status"
+          >
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-3">
+              <div className="flex items-center gap-3 text-[1.2rem] font-bold tracking-tight text-emerald-100">
+                <RotateCcw className="size-5 text-ok" aria-hidden />
+                Worker back · pid {lastCrash.newPid ?? "?"}
+              </div>
+              <div className="text-[0.92rem] text-emerald-100/85">
+                {mode === "durable"
+                  ? `Diagrid replayed ${d.totals.replayedSteps} completed step${d.totals.replayedSteps === 1 ? "" : "s"} from history (0 tokens) and resumed${resumedAt ? ` at ${resumedAt}` : ""}.`
+                  : "Naive worker has no history: it starts the whole investigation over."}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <div className="grid grid-cols-12 gap-4 px-5 pt-4">
+        <div className="col-span-12 xl:col-span-8">
+          <Timeline d={d} now={now} live={!d.finished} />
+        </div>
+        <aside className="col-span-12 flex flex-col gap-4 xl:col-span-4">
+          <ApprovalCard
+            d={d}
+            now={now}
+            workerAlive={w.alive}
+            decision={snap.decisions[snap.decisions.length - 1] ?? null}
+            recommendation={investigatorResult(snap.ledger, wf)}
+            amount={claim?.amount ?? null}
+            onDecide={(ok) => say(actions.decide(ok))}
+          />
+          <CostLedger d={d} base={baselineDerived} baseRecorded={!!snap.baseline?.recorded} mode={mode} payout={snap.payout} />
+          <ChaosPanel
+            d={d}
+            workerAlive={w.alive}
+            onKill={() => say(actions.kill())}
+            onKillDuring={(s) => say(actions.killDuring(s))}
+            onRateLimit={() => say(actions.rateLimit(2))}
+          />
+          {!snap.graphServiceUp && phase === "live" && (
+            <div className="rounded-xl border border-crash/40 bg-crash/10 px-4 py-3 text-[0.85rem] text-red-200">
+              Graph service unreachable on :7400 — showing the last data received.
+            </div>
+          )}
+        </aside>
+        <div className="col-span-12 xl:col-span-7">
+          <CaseGraph graph={snap.graph} ring={snap.ring} claimId={claimId} survived={graphAtCrash} crashed={d.crashes.length > 0} />
+        </div>
+        <div className="col-span-12 xl:col-span-5">
+          <Receipts d={d} diagrid={dg} />
+        </div>
+      </div>
+
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-white/15 bg-popover px-4 py-2.5 text-[0.9rem] shadow-2xl"
+            role="status"
+          >
+            {toast}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </main>
+  );
+}

@@ -1,0 +1,20 @@
+[project]
+name = "ironclad-orchestrator"
+version = "0.1.0"
+description = "Durable Diagrid (Dapr) workflow worker for Ironclad Claims"
+requires-python = ">=3.13"
+dependencies = [
+    "dapr==1.17.3",
+    "dapr-ext-workflow==1.17.3",
+    "durabletask-dapr==0.17.4",
+    "fastapi==0.136.1",
+    "httpx==0.28.1",
+    "uvicorn[standard]==0.46.0",
+]
+
+[project.scripts]
+ironclad-orchestrator = "ironclad_orchestrator:main"
+
+[build-system]
+requires = ["uv_build>=0.13.14,<0.14.0"]
+build-backend = "uv_build"

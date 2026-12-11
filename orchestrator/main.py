@@ -1,0 +1,333 @@
+"""Ironclad Claims orchestrator: one durable Diagrid (Dapr) workflow per claim investigation.
+
+This is the only process the demo kills. Every activity writes what it learned to the graph
+service (the sole Relate writer) before it returns, and agent work is keyed in a Relate ledger,
+so a restart loses nothing and never pays for the same LLM work twice ("effectively-once").
+"""
+import json
+import os
+import sys
+import threading
+import time
+import uuid
+from datetime import timedelta
+
+import dapr.ext.workflow as wf
+import httpx
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+GRAPH = os.getenv("IRONCLAD_GRAPH_URL", "http://127.0.0.1:7400")
+AGENTS_MODE = os.getenv("IRONCLAD_AGENTS_MODE", "stub")  # stub | local | nasiko (the last two via agents/client.py)
+APPROVAL_THRESHOLD = float(os.getenv("IRONCLAD_APPROVAL_THRESHOLD", "10000"))
+APPROVAL_TIMEOUT = timedelta(seconds=float(os.getenv("IRONCLAD_APPROVAL_TIMEOUT_S", "600")))
+# How long a re-executed step waits for an agent that a crashed worker started, before running it again.
+LEDGER_WAIT_S = float(os.getenv("IRONCLAD_LEDGER_WAIT_S", "150"))
+PID = os.getpid()
+OWNER = f"pid:{PID}"
+STEPS = ["ingest_claim", "intake", "detect_ring", "investigate", "adjuster_gate", "settle", "notify"]
+
+RETRY = wf.RetryPolicy(
+    first_retry_interval=timedelta(seconds=2),
+    max_number_of_attempts=5,
+    backoff_coefficient=2,
+    max_retry_interval=timedelta(seconds=20),
+)
+
+http = httpx.Client(timeout=httpx.Timeout(10.0, read=30.0))
+chaos = {"kill_during": None, "kill_delay": 3.0, "rate_limit": 0}
+chaos_lock = threading.Lock()
+
+
+def log(msg: str) -> None:
+    print(f">>> {msg}", flush=True)
+
+
+def graph(method: str, path: str, body: dict | None = None, ok404: bool = False):
+    for attempt in range(3):
+        try:
+            r = http.request(method, GRAPH + path, json=body)
+            if ok404 and r.status_code == 404:
+                return None
+            r.raise_for_status()
+            return r.json() if r.content else None
+        except httpx.TransportError:
+            if attempt == 2:
+                raise
+            time.sleep(0.5 * (attempt + 1))
+
+
+# ---------------------------------------------------------------- agents
+
+if AGENTS_MODE in ("local", "nasiko"):
+    sys.path.insert(0, os.getenv("IRONCLAD_AGENTS_DIR", os.path.join(os.path.dirname(__file__), "..", "agents")))
+    from client import run_agent  # noqa: E402  (agents/client.py, written by the agents workstream)
+else:
+    def run_agent(role, *, wf, claim_id, payload, idem_key, timeout_s=300):
+        """Stub used until the real agents exist: runs in-process, so a crash kills it too."""
+        delay = {"intake": 3, "investigator": 15, "communicator": 3}[role]
+        log(f"[stub agent] {role} thinking for {delay}s")
+        time.sleep(delay)
+        result = {
+            "intake": {"summary": "stub intake", "redFlags": [], "evidenceIds": []},
+            "investigator": {"recommendation": "deny_refer" if payload.get("ringScore", 0) >= 0.3 else "approve",
+                             "confidence": 0.8, "rationale": "stub rationale", "evidenceIds": [], "ringMembers": []},
+            "communicator": {"letter": "stub letter"},
+        }[role]
+        if idem_key:
+            graph("POST", "/ledger/complete", {"key": idem_key, "resultJson": json.dumps(result)})
+        return {"result": result, "tokensIn": 0, "tokensOut": 0, "traceId": None, "sessionId": None, "nasikoUrl": None}
+
+
+def agent_step(inp: dict, step: str, role: str, payload: dict) -> tuple[dict, dict]:
+    """Run an agent at most once per (run, step) in durable mode; always re-run in naive mode."""
+    key = f"{inp['wf']}:{step}"
+    if inp["mode"] == "durable":
+        deadline = time.time() + LEDGER_WAIT_S
+        while True:
+            led = graph("POST", "/ledger/claim", {"key": key, "owner": OWNER})
+            if led["status"] == "done":
+                log(f"{step}: ledger hit, reusing the result of an earlier attempt (0 tokens)")
+                return json.loads(led["resultJson"]), {"ledgerHit": True, "note": "recovered from Relate ledger"}
+            if led["status"] == "acquired" or led.get("owner") == OWNER:
+                break  # ours: either new, or an earlier attempt in this same process failed
+            if time.time() > deadline:
+                log(f"{step}: agent from {led.get('owner')} never finished, running it again")
+                break
+            log(f"{step}: agent started by {led.get('owner')} is still working, waiting for its result")
+            time.sleep(2)
+    with chaos_lock:
+        if chaos["rate_limit"] > 0:
+            chaos["rate_limit"] -= 1
+            raise RuntimeError("429 Too Many Requests (injected by chaos menu)")
+    out = run_agent(role, wf=inp["wf"], claim_id=inp["claimId"], payload=payload,
+                    idem_key=key if inp["mode"] == "durable" else None)
+    return out["result"], {"tokensIn": out.get("tokensIn", 0), "tokensOut": out.get("tokensOut", 0),
+                           "note": out.get("nasikoUrl") or ""}
+
+
+# ---------------------------------------------------------------- workflow
+
+wfr = wf.WorkflowRuntime()
+
+
+def maybe_kill(step: str, wf_id: str) -> None:
+    with chaos_lock:
+        armed = chaos["kill_during"] == step
+        delay = chaos["kill_delay"]
+    if armed:
+        log(f"chaos: this worker (pid {PID}) dies {delay}s into {step}")
+        threading.Timer(delay, die, kwargs={"detail": {"duringStep": step}, "wf_id": wf_id}).start()
+
+
+def die(detail: dict | None = None, wf_id: str | None = None) -> None:
+    try:
+        graph("POST", "/events/chaos", {"kind": "kill", "wf": wf_id, "detail": {"pid": PID, **(detail or {})}})
+    finally:
+        log(f"KILLED pid {PID}")
+        os._exit(1)
+
+
+def tracked(step: str):
+    """Record every real execution of an activity as a StepAttempt in Relate. Replays never execute."""
+    def deco(fn):
+        def activity(ctx, inp: dict):
+            a = graph("POST", "/attempts/start", {"wf": inp["wf"], "step": step, "pid": PID, "mode": inp["mode"]})
+            log(f"{step} attempt {a['attempt']} START (pid {PID})")
+            maybe_kill(step, inp["wf"])
+            try:
+                out, meta = fn(inp)
+            except Exception as e:
+                graph("POST", f"/attempts/{a['attemptId']}/end",
+                      {"status": "failed", "tokensIn": 0, "tokensOut": 0, "ledgerHit": False, "note": str(e)[:300]})
+                log(f"{step} attempt {a['attempt']} FAILED: {e}")
+                raise
+            graph("POST", f"/attempts/{a['attemptId']}/end", {
+                "status": "done", "tokensIn": meta.get("tokensIn", 0), "tokensOut": meta.get("tokensOut", 0),
+                "ledgerHit": meta.get("ledgerHit", False), "note": meta.get("note", "")})
+            log(f"{step} attempt {a['attempt']} DONE")
+            return out
+        activity.__name__ = step
+        return wfr.activity(name=step)(activity)
+    return deco
+
+
+@tracked("ingest_claim")
+def ingest_claim(inp):
+    c = graph("GET", f"/claims/{inp['claimId']}")
+    return {"claimId": c["id"], "amount": c["amount"], "type": c["type"]}, {}
+
+
+@tracked("intake")
+def intake(inp):
+    return agent_step(inp, "intake", "intake", {})
+
+
+@tracked("detect_ring")
+def detect_ring(inp):
+    graph("POST", f"/claims/{inp['claimId']}/resolve", ok404=True)  # identity resolution, when available
+    ring = graph("POST", f"/claims/{inp['claimId']}/ring")
+    return {"score": ring.get("score", 0), "members": ring.get("members", []),
+            "unresolvedScore": ring.get("unresolvedScore")}, {}
+
+
+@tracked("investigate")
+def investigate(inp):
+    return agent_step(inp, "investigate", "investigator",
+                      {"ringScore": inp["ring"]["score"], "ringMembers": inp["ring"]["members"]})
+
+
+@tracked("adjuster_gate")
+def adjuster_gate(inp):
+    return {"opened": True}, {"note": "waiting for adjuster decision"}
+
+
+@tracked("settle")
+def settle(inp):
+    d = inp["decision"]
+    outcome = "approved" if d["approved"] else "denied-referred"
+    rec = inp["recommendation"]
+    dec = graph("POST", "/decisions", {"claimId": inp["claimId"], "wf": inp["wf"], "outcome": outcome,
+                                       "rationale": f"{d['approver']}: {rec.get('rationale', '')}"[:2000],
+                                       "evidenceIds": rec.get("evidenceIds", [])})
+    payout = None
+    if d["approved"]:
+        payout = graph("POST", "/payouts", {"claimId": inp["claimId"], "amount": inp["amount"],
+                                            "approvedBy": d["approver"], "wf": inp["wf"]})
+    return {"outcome": outcome, "decisionId": dec.get("id"), "payout": payout}, {}
+
+
+@tracked("notify")
+def notify(inp):
+    return agent_step(inp, "notify", "communicator", {"outcome": inp["outcome"]})
+
+
+@wfr.workflow(name="claim_investigation")
+def claim_investigation(ctx: wf.DaprWorkflowContext, inp: dict):
+    base = {"wf": ctx.instance_id, "claimId": inp["claimId"], "mode": inp["mode"]}
+    claim = yield ctx.call_activity(ingest_claim, input=base, retry_policy=RETRY)
+    yield ctx.call_activity(intake, input=base, retry_policy=RETRY)
+    ring = yield ctx.call_activity(detect_ring, input=base, retry_policy=RETRY)
+    rec = yield ctx.call_activity(investigate, input={**base, "ring": ring}, retry_policy=RETRY)
+
+    auto_ok = rec["recommendation"] == "approve"
+    if claim["amount"] >= APPROVAL_THRESHOLD or ring["score"] >= 0.3:
+        yield ctx.call_activity(adjuster_gate, input=base, retry_policy=RETRY)
+        answer = ctx.wait_for_external_event("adjuster_decision")
+        timeout = ctx.create_timer(APPROVAL_TIMEOUT)
+        winner = yield wf.when_any([answer, timeout])
+        if winner == answer:
+            decision = answer.get_result()
+        else:  # nobody answered in time: escalate, and never pay without a human
+            decision = {"approved": False, "approver": "timeout-escalated-to-senior-adjuster"}
+    else:
+        decision = {"approved": auto_ok, "approver": "auto"}
+
+    settled = yield ctx.call_activity(settle, input={**base, "decision": decision, "recommendation": rec,
+                                                     "amount": claim["amount"]}, retry_policy=RETRY)
+    yield ctx.call_activity(notify, input={**base, "outcome": settled["outcome"]}, retry_policy=RETRY)
+    return {"claimId": inp["claimId"], "recommendation": rec.get("recommendation"),
+            "decision": decision, "outcome": settled["outcome"], "payout": settled["payout"]}
+
+
+# ---------------------------------------------------------------- HTTP API
+
+app = FastAPI(title="Ironclad orchestrator")
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allow_methods=["*"], allow_headers=["*"])
+client: wf.DaprWorkflowClient | None = None
+
+
+def heartbeat() -> None:
+    while True:
+        try:
+            http.post(f"{GRAPH}/worker/heartbeat", json={"id": "orchestrator", "pid": PID}, timeout=2)
+        except httpx.HTTPError:
+            pass
+        time.sleep(1)
+
+
+@app.on_event("startup")
+def startup() -> None:
+    global client
+    wfr.start()
+    client = wf.DaprWorkflowClient()
+    threading.Thread(target=heartbeat, daemon=True).start()
+    log(f"orchestrator ready (pid {PID}, agents={AGENTS_MODE})")
+
+
+class Investigate(BaseModel):
+    mode: str = "durable"
+    runId: str | None = None
+
+
+@app.post("/claims/{claim_id}/investigate")
+def investigate_claim(claim_id: str, body: Investigate):
+    if body.mode not in ("durable", "naive"):
+        raise HTTPException(400, "mode must be durable or naive")
+    wf_id = f"claim-{claim_id}-{body.runId or uuid.uuid4().hex[:6]}"
+    if client.get_workflow_state(wf_id, fetch_payloads=False) is not None:
+        return {"wf": wf_id, "attached": True}
+    graph("POST", "/runs", {"wf": wf_id, "claimId": claim_id, "mode": body.mode})
+    client.schedule_new_workflow(claim_investigation, input={"claimId": claim_id, "mode": body.mode}, instance_id=wf_id)
+    return {"wf": wf_id, "attached": False}
+
+
+@app.get("/runs/{wf_id}")
+def run_status(wf_id: str):
+    s = client.get_workflow_state(wf_id)
+    if s is None:
+        raise HTTPException(404, "no such run")
+    return {"wf": wf_id, "status": s.runtime_status.name,
+            "output": json.loads(s.serialized_output) if s.serialized_output else None}
+
+
+class Decision(BaseModel):
+    approved: bool
+    approver: str = "adjuster"
+
+
+@app.post("/runs/{wf_id}/decision")
+def decide(wf_id: str, body: Decision):
+    client.raise_workflow_event(wf_id, "adjuster_decision", data=body.model_dump())
+    return {"ok": True}
+
+
+class Kill(BaseModel):
+    delaySeconds: float = 0.3
+    duringStep: str | None = None
+    wf: str | None = None
+
+
+@app.post("/chaos/kill")
+def chaos_kill(body: Kill):
+    if body.duringStep:
+        if body.duringStep not in STEPS:
+            raise HTTPException(400, f"duringStep must be one of {STEPS}")
+        with chaos_lock:
+            chaos["kill_during"], chaos["kill_delay"] = body.duringStep, max(body.delaySeconds, 0.5)
+        return {"armed": body.duringStep, "pid": PID}
+    threading.Timer(body.delaySeconds, die, kwargs={"wf_id": body.wf}).start()
+    return {"dying": PID}
+
+
+class RateLimit(BaseModel):
+    count: int = 2
+
+
+@app.post("/chaos/rate-limit")
+def chaos_rate_limit(body: RateLimit):
+    with chaos_lock:
+        chaos["rate_limit"] = max(0, body.count)
+    return {"armed": chaos["rate_limit"]}
+
+
+@app.get("/")
+@app.get("/health")
+def health():
+    return {"ok": True, "pid": PID, "agents": AGENTS_MODE}
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=int(os.getenv("APP_PORT", "8002")))

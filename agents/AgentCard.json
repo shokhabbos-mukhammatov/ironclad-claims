@@ -1,0 +1,46 @@
+{
+  "protocolVersion": "0.3.0",
+  "name": "ironclad-agents",
+  "description": "Ironclad Claims CrewAI agents: intake analyst, graph analyst + fraud investigator crew, claims communicator. Tools query the Ironclad claims graph (Relate). Send a JSON request {role, wf, claimId, payload, idemKey}.",
+  "url": "http://localhost:8000/",
+  "agentFramework": "crewai",
+  "preferredTransport": "JSONRPC",
+  "provider": {
+    "organization": "Ironclad Claims (Durable Agents Hack Day)",
+    "url": "http://localhost:3000"
+  },
+  "version": "1.0.0",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "stateTransitionHistory": false,
+    "chat_agent": false
+  },
+  "securitySchemes": {},
+  "security": [],
+  "defaultInputModes": ["application/json", "text/plain"],
+  "defaultOutputModes": ["application/json", "text/plain"],
+  "skills": [
+    {
+      "id": "intake",
+      "name": "Claim intake",
+      "description": "Read a claim from the graph, extract entities and red flags, record them as evidence.",
+      "tags": ["insurance", "claims", "intake"],
+      "examples": ["{\"role\":\"intake\",\"claimId\":\"CLM-1017\",\"wf\":\"demo\",\"payload\":{},\"idemKey\":null}"]
+    },
+    {
+      "id": "investigator",
+      "name": "Fraud investigation crew",
+      "description": "Graph Analyst + Fraud Investigator crew: ring detection, claim graph, precedent search; returns approve or deny_refer with evidence.",
+      "tags": ["insurance", "fraud", "graph", "crewai"],
+      "examples": ["{\"role\":\"investigator\",\"claimId\":\"CLM-1017\",\"wf\":\"demo\",\"payload\":{},\"idemKey\":\"demo:investigate\"}"]
+    },
+    {
+      "id": "communicator",
+      "name": "Claimant letter",
+      "description": "Draft the letter to the claimant for a decision.",
+      "tags": ["insurance", "letters"],
+      "examples": ["{\"role\":\"communicator\",\"claimId\":\"CLM-1017\",\"wf\":\"demo\",\"payload\":{\"decision\":\"deny_refer\"},\"idemKey\":null}"]
+    }
+  ]
+}

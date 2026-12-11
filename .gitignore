@@ -1,0 +1,14 @@
+﻿.venv/
+__pycache__/
+*.pyc
+node_modules/
+.next/
+.env
+.env.*
+!.env.example
+.diagrid/
+*.log
+
+# Internal working docs stay local; only the public README is published
+*.md
+!/README.md

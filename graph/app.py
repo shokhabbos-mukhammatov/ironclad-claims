@@ -1,0 +1,907 @@
+"""Ironclad graph service: the only process that opens the Relate store for writing.
+
+A Relate connection may only be used by the thread that opened it, so every query runs on one
+dedicated worker thread. That also serialises every read-then-write below, which is what makes
+the ledger/attempt/payout logic atomic (this process is the store's only writer).
+"""
+import asyncio
+import hashlib
+import itertools
+import json
+import math
+import os
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Any, Literal
+
+import relate
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict
+from sse_starlette import EventSourceResponse
+
+STORE = os.environ.get("IRONCLAD_RELATE_PATH", r"C:\Users\muham\dev\durable-hack\ironclad-data\relate")
+SEED_FILE = Path(__file__).parent / "seed" / "claims.json"
+DEAD_AFTER_MS = 3000
+
+SCHEMA = [
+    *(f"CREATE CONSTRAINT {label.lower()}_{key.lower()} IF NOT EXISTS FOR (n:{label}) REQUIRE n.{key} IS UNIQUE"
+      for label, key in [("Claim", "id"), ("Person", "id"), ("Phone", "number"), ("Address", "line"),
+                         ("Shop", "id"), ("BankAccount", "iban"), ("Evidence", "id"), ("Decision", "id"),
+                         ("Precedent", "id"), ("Run", "wf"), ("StepAttempt", "id"), ("LedgerEntry", "key"),
+                         ("Payout", "claimId"), ("Worker", "id"), ("Chaos", "id")]),
+    "CREATE FULLTEXT INDEX precedent_summary IF NOT EXISTS FOR (n:Precedent) ON EACH [n.summary]",
+    # Identity resolution: blocking-key indexes plus a full-text index for person-name candidates.
+    *(f"CREATE INDEX {label.lower()}_norm IF NOT EXISTS FOR (n:{label}) ON (n.norm)"
+      for label in ("Phone", "Address", "Shop", "BankAccount")),
+    "CREATE INDEX person_dob IF NOT EXISTS FOR (n:Person) ON (n.dob)",
+    "CREATE FULLTEXT INDEX person_name IF NOT EXISTS FOR (n:Person) ON EACH [n.name]",
+]
+
+# Key property per label, used to give graph nodes stable ids like "Phone:+1 415-555-0142".
+KEY = {"Claim": "id", "Person": "id", "Phone": "number", "Address": "line", "Shop": "id",
+       "BankAccount": "iban", "Evidence": "id", "Decision": "id", "Precedent": "id", "Run": "wf",
+       "StepAttempt": "id", "LedgerEntry": "key", "Payout": "claimId", "Worker": "id", "Chaos": "id"}
+CAPTION = {"Person": "name", "Shop": "name", "Evidence": "kind", "Decision": "outcome"}
+
+# ---------------------------------------------------------------- Relate access (one thread)
+
+_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="relate")
+_conn: Any = None  # only ever touched on the _pool thread
+
+
+class NotFound(Exception):
+    pass
+
+
+def _open() -> None:
+    global _conn
+    Path(STORE).parent.mkdir(parents=True, exist_ok=True)
+    _conn = relate.connect(STORE)  # durability mode left at the default "full" (fsync per commit)
+    for stmt in SCHEMA:
+        _conn.execute(stmt)
+
+
+def _close() -> None:
+    if _conn is not None:
+        _conn.close()
+
+
+def q(cypher: str, **params: Any) -> list[dict]:
+    return [dict(r) for r in _conn.execute(cypher, params).fetchall()]
+
+
+async def db(fn, *args):
+    return await asyncio.get_running_loop().run_in_executor(_pool, fn, *args)
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def need_claim(claim_id: str) -> None:
+    if not q("MATCH (c:Claim {id: $id}) RETURN c.id AS id", id=claim_id):
+        raise NotFound(f"claim {claim_id} not found")
+
+
+def as_json_text(v: Any) -> str | None:
+    return v if v is None or isinstance(v, str) else json.dumps(v)
+
+
+# ---------------------------------------------------------------- SSE pub/sub + worker liveness
+
+_subs: set[asyncio.Queue] = set()
+_worker: dict = {"id": None, "pid": None, "lastBeat": None}
+_last_published: tuple = (False, None)  # (alive, pid) last broadcast as a "worker" event
+
+
+def publish(type_: str, data: Any) -> None:
+    msg = {"type": type_, "data": data, "ts": now_ms()}
+    for sub in list(_subs):
+        try:
+            sub.put_nowait(msg)
+        except asyncio.QueueFull:
+            pass  # shortcut: a client 1000 events behind loses events; it should re-read /runs/{wf}/timeline
+
+
+def worker_status() -> dict:
+    lb = _worker["lastBeat"]
+    return {**_worker, "alive": lb is not None and now_ms() - lb < DEAD_AFTER_MS}
+
+
+def publish_worker_if_changed() -> None:
+    global _last_published
+    s = worker_status()
+    if (s["alive"], s["pid"]) != _last_published:
+        _last_published = (s["alive"], s["pid"])
+        publish("worker", s)
+
+
+async def watch_worker() -> None:
+    while True:
+        await asyncio.sleep(0.25)
+        publish_worker_if_changed()
+
+
+# ---------------------------------------------------------------- app
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    await db(_open)  # fails startup loudly if another process holds the store ("storage locked")
+    watcher = asyncio.create_task(watch_worker())
+    yield
+    watcher.cancel()
+    await db(_close)
+
+
+app = FastAPI(title="Ironclad graph service", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+                   allow_methods=["*"], allow_headers=["*"])
+
+
+@app.exception_handler(NotFound)
+async def _not_found(_: Request, e: NotFound):
+    return JSONResponse({"detail": str(e)}, status_code=404)
+
+
+@app.exception_handler(relate.Error)
+async def _relate_error(_: Request, e: relate.Error):
+    return JSONResponse({"detail": f"{type(e).__name__}: {e}"}, status_code=500)
+
+
+@app.get("/health")
+async def health():
+    rows = await db(lambda: q("MATCH (n) RETURN count(n) AS c"))
+    return {"ok": True, "store": STORE, "nodeCount": rows[0]["c"]}
+
+
+# ---------------------------------------------------------------- seed
+
+def _seed(reset: bool, resolve: bool) -> dict:
+    data = json.loads(SEED_FILE.read_text(encoding="utf-8"))
+    if reset:
+        q("MATCH (n) DETACH DELETE n")
+    q("UNWIND $rows AS r MERGE (s:Shop {id: r.id}) SET s.name = r.name", rows=data["shops"])
+    q("""UNWIND $rows AS r
+         MERGE (p:Person {id: r.id}) SET p.name = r.name, p.dob = r.dob
+         MERGE (a:Address {line: r.address}) MERGE (p)-[:LIVES_AT]->(a)
+         WITH p, r UNWIND r.phones AS num
+         MERGE (ph:Phone {number: num}) MERGE (p)-[:HAS_PHONE]->(ph)""", rows=data["people"])
+    q("""UNWIND $rows AS r
+         MERGE (c:Claim {id: r.id})
+         ON CREATE SET c.status = 'open', c.flagged = false
+         SET c.policyId = r.policyId, c.amount = r.amount, c.type = r.type,
+             c.incidentDate = r.incidentDate, c.narrative = r.narrative
+         WITH c, r MATCH (p:Person {id: r.personId}) MERGE (c)-[:FILED_BY]->(p)
+         WITH c, r MATCH (s:Shop {id: r.shopId}) MERGE (c)-[:REPAIRED_AT]->(s)
+         WITH c, r MERGE (b:BankAccount {iban: r.iban}) MERGE (c)-[:PAYS_TO]->(b)""", rows=data["claims"])
+    q("UNWIND $rows AS r MERGE (p:Precedent {id: r.id}) SET p.summary = r.summary, p.outcome = r.outcome",
+      rows=data["precedents"])
+    _normalize(only_missing=False)
+    if resolve:
+        for c in data["claims"]:
+            _resolve(c["id"], normalize=False)
+    same_as = q("MATCH ()-[r:SAME_AS]->() RETURN count(r) AS n")[0]["n"]
+
+    # Count rings by running the real detector over every claim, so the answer is measured, not copied.
+    def rings(resolved: bool) -> int:
+        return len({frozenset(m) for c in data["claims"] if len(m := _ring_scan(c["id"], resolved)[0]) > 1})
+
+    return {"claims": len(data["claims"]), "people": len(data["people"]), "rings": rings(True),
+            "exactRings": rings(False), "sameAs": same_as, "precedents": len(data["precedents"])}
+
+
+@app.post("/admin/seed")
+async def seed(reset: bool = False, resolve: bool = True):
+    return await db(_seed, reset, resolve)
+
+
+# ---------------------------------------------------------------- claims + graph
+
+@app.get("/claims")
+async def list_claims():
+    return await db(lambda: q("""
+        MATCH (c:Claim) OPTIONAL MATCH (c)-[:FILED_BY]->(p:Person)
+        RETURN c.id AS id, c.amount AS amount, c.type AS type, c.status AS status, c.narrative AS narrative,
+               coalesce(c.flagged, false) AS flagged, c.ringScore AS ringScore, p.name AS claimant,
+               c.incidentDate AS incidentDate, c.policyId AS policyId
+        ORDER BY c.id"""))
+
+
+def _claim(claim_id: str) -> dict:
+    rows = q("""
+        MATCH (c:Claim {id: $id})
+        OPTIONAL MATCH (c)-[:FILED_BY]->(p:Person)
+        OPTIONAL MATCH (p)-[:HAS_PHONE]->(ph:Phone)
+        OPTIONAL MATCH (p)-[:LIVES_AT]->(a:Address)
+        OPTIONAL MATCH (c)-[:REPAIRED_AT]->(s:Shop)
+        OPTIONAL MATCH (c)-[:PAYS_TO]->(b:BankAccount)
+        RETURN c {.*} AS claim, p {.*} AS claimant, collect(DISTINCT ph.number) AS phones,
+               a.line AS address, s {.*} AS shop, b.iban AS iban""", id=claim_id)
+    if not rows:
+        raise NotFound(f"claim {claim_id} not found")
+    r = rows[0]
+    return {**r["claim"], "flagged": bool(r["claim"].get("flagged")), "claimant": r["claimant"],
+            "phones": r["phones"], "address": r["address"], "shop": r["shop"],
+            "bankAccount": {"iban": r["iban"]} if r["iban"] else None}
+
+
+@app.get("/claims/{claim_id}")
+async def get_claim(claim_id: str):
+    return await db(_claim, claim_id)
+
+
+def node_id(labels: list[str], props: dict) -> str:
+    label = labels[0] if labels else "Node"
+    return f"{label}:{props.get(KEY.get(label, 'id'))}"
+
+
+def _graph(claim_id: str, hops: int) -> dict:
+    need_claim(claim_id)
+    # hops is a validated int: Relate does not accept a parameter as a path-length bound.
+    nodes = q(f"""MATCH p = (c:Claim {{id: $id}})-[*0..{hops}]-(x) UNWIND nodes(p) AS n WITH DISTINCT n
+                  RETURN elementId(n) AS eid, labels(n) AS labels, properties(n) AS props""", id=claim_id)
+    rels = q(f"""MATCH p = (c:Claim {{id: $id}})-[*1..{hops}]-(x) UNWIND relationships(p) AS r WITH DISTINCT r
+                 RETURN type(r) AS type, elementId(startNode(r)) AS s, elementId(endNode(r)) AS e,
+                        properties(r) AS props""", id=claim_id)
+    ids = {n["eid"]: node_id(n["labels"], n["props"]) for n in nodes}
+    out_nodes = []
+    for n in nodes:
+        label = n["labels"][0] if n["labels"] else "Node"
+        caption = n["props"].get(CAPTION.get(label, KEY.get(label, "id")))
+        out_nodes.append({"id": ids[n["eid"]], "label": label, "caption": caption, "props": n["props"]})
+    edges = [{"id": f"{ids[r['s']]}-{r['type']}->{ids[r['e']]}", "from": ids[r["s"]], "to": ids[r["e"]],
+              "type": r["type"], "props": r["props"]} for r in rels]
+    return {"nodes": out_nodes, "edges": edges}
+
+
+@app.get("/claims/{claim_id}/graph")
+async def claim_graph(claim_id: str, hops: int = 2):
+    return await db(_graph, claim_id, max(1, min(hops, 5)))
+
+
+# ---------------------------------------------------------------- identity resolution
+
+# Deterministic normalizers: each turns an identifier into a blocking key stored as `norm` on the node.
+# Nodes of one label with the same key are the same real-world entity -> (a)-[:SAME_AS]->(b).
+ADDRESS_WORDS = {"st": "street", "ave": "avenue", "av": "avenue", "rd": "road", "dr": "drive", "ln": "lane",
+                 "ct": "court", "blvd": "boulevard", "sq": "square", "apt": "unit", "ste": "unit", "suite": "unit"}
+SHOP_NOISE = {"and", "shop", "body", "the", "inc", "llc", "co"}
+
+
+def norm_phone(s: str) -> str:
+    d = re.sub(r"\D", "", s)
+    return "+1" + d[1:] if len(d) == 11 and d[0] == "1" else "+1" + d if len(d) == 10 else "+" + d
+
+
+def norm_iban(s: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "", s).upper()
+
+
+def norm_address(s: str) -> str:
+    # shortcut: "st" always means Street (never Saint); fine for this dataset, use a real address parser otherwise.
+    words = [ADDRESS_WORDS.get(w, w) for w in re.findall(r"[a-z0-9]+", s.lower().replace("#", " unit "))]
+    return " ".join(w for i, w in enumerate(words) if i == 0 or w != words[i - 1])
+
+
+def norm_shop(s: str) -> str:
+    return " ".join(w for w in re.findall(r"[a-z0-9]+", s.lower().replace("&", " and ")) if w not in SHOP_NOISE)
+
+
+def name_key(s: str) -> str:
+    return " ".join(re.findall(r"[a-z]+", (s or "").lower()))
+
+
+# label -> (key property, value property, normalizer, SAME_AS method, confidence)
+IDENTIFIERS = {
+    "Phone": ("number", "number", norm_phone, "phone-e164", 0.99),
+    "BankAccount": ("iban", "iban", norm_iban, "iban-compact", 1.0),
+    "Address": ("line", "line", norm_address, "address-normalized", 0.95),
+    "Shop": ("id", "name", norm_shop, "shop-name-normalized", 0.9),
+}
+NAME_SIM = 0.85  # person rule: name similarity >= 0.85 AND (same DOB OR a shared normalized phone)
+
+
+def _normalize(only_missing: bool) -> None:
+    missing = "WHERE n.norm IS NULL" if only_missing else ""
+    for label, (key, value, fn, _, _) in IDENTIFIERS.items():
+        rows = q(f"MATCH (n:{label}) {missing} RETURN n.{key} AS k, n.{value} AS v")
+        if rows:
+            q(f"UNWIND $rows AS r MATCH (n:{label} {{{key}: r.k}}) SET n.norm = r.norm",
+              rows=[{"k": r["k"], "norm": fn(r["v"] or "")} for r in rows])
+    rows = q(f"MATCH (n:Person) {missing.replace('norm', 'nameKey')} RETURN n.id AS k, n.name AS v")
+    if rows:
+        q("UNWIND $rows AS r MATCH (p:Person {id: r.k}) SET p.nameKey = r.norm",
+          rows=[{"k": r["k"], "norm": name_key(r["v"])} for r in rows])
+
+
+def _same_as(label: str, key: str, a: str, b: str, method: str, confidence: float, basis: str) -> bool:
+    a, b = sorted((a, b))  # one direction per pair, so MERGE never creates a mirror edge
+    existed = q(f"MATCH (:{label} {{{key}: $a}})-[r:SAME_AS]->(:{label} {{{key}: $b}}) RETURN count(r) AS n",
+                a=a, b=b)[0]["n"] > 0
+    if not existed:
+        q(f"""MATCH (x:{label} {{{key}: $a}}), (y:{label} {{{key}: $b}})
+              MERGE (x)-[r:SAME_AS]->(y)
+              ON CREATE SET r.method = $m, r.confidence = $c, r.basis = $basis, r.createdAt = $now""",
+          a=a, b=b, m=method, c=confidence, basis=basis, now=now_ms())
+    return not existed
+
+
+def _resolve(claim_id: str, normalize: bool = True) -> dict:
+    need_claim(claim_id)
+    if normalize:
+        _normalize(only_missing=True)
+    resolved, rejected = [], []
+
+    # 1. Identifiers (phone, address, shop, bank): every node with the same blocking key is one entity.
+    mine = q("""MATCH (c:Claim {id: $id})-[:FILED_BY|HAS_PHONE|LIVES_AT|REPAIRED_AT|PAYS_TO*1..2]->(n)
+                WHERE n:Phone OR n:Address OR n:Shop OR n:BankAccount
+                RETURN DISTINCT labels(n)[0] AS label, n.norm AS norm""", id=claim_id)
+    for row in mine:
+        label, norm = row["label"], row["norm"]
+        key, value, _, method, conf = IDENTIFIERS[label]
+        group = q(f"MATCH (n:{label} {{norm: $norm}}) RETURN n.{key} AS k, n.{value} AS v ORDER BY k", norm=norm)
+        for x, y in itertools.combinations(group, 2):
+            created = _same_as(label, key, x["k"], y["k"], method, conf, f"normalized key {norm}")
+            resolved.append({"label": label, "a": f"{label}:{x['k']}", "b": f"{label}:{y['k']}",
+                             "aCaption": x["v"], "bCaption": y["v"], "method": method, "confidence": conf,
+                             "basis": f"normalized key {norm}", "created": created})
+
+    # 2. People: full-text name search + same DOB + shared normalized phone generate candidates;
+    #    a fixed rule decides: name similarity >= NAME_SIM and (same DOB or shared phone).
+    for me in q("""MATCH (:Claim {id: $id})-[:FILED_BY]->(p:Person) OPTIONAL MATCH (p)-[:HAS_PHONE]->(ph:Phone)
+                   RETURN p.id AS id, p.name AS name, p.dob AS dob, p.nameKey AS nk, collect(ph.norm) AS phones""",
+                id=claim_id):
+        cands: set[str] = set()
+        if me["nk"]:
+            cands |= {r["id"] for r in q("""MATCH (o:Person)
+                SEARCH o IN (FULLTEXT INDEX person_name FOR $t LIMIT 20) SCORE AS s RETURN o.id AS id""", t=me["nk"])}
+        if me["dob"]:
+            cands |= {r["id"] for r in q("MATCH (o:Person {dob: $dob}) RETURN o.id AS id", dob=me["dob"])}
+        cands |= {r["id"] for r in q("""MATCH (o:Person)-[:HAS_PHONE]->(ph:Phone) WHERE ph.norm IN $phones
+                                        RETURN DISTINCT o.id AS id""", phones=me["phones"])}
+        cands.discard(me["id"])
+        for o in q("""MATCH (o:Person) WHERE o.id IN $ids OPTIONAL MATCH (o)-[:HAS_PHONE]->(ph:Phone)
+                      RETURN o.id AS id, o.name AS name, o.dob AS dob, o.nameKey AS nk, collect(ph.norm) AS phones
+                      ORDER BY id""", ids=sorted(cands)):
+            sim = round(SequenceMatcher(None, me["nk"] or "", o["nk"] or "").ratio(), 2)
+            if sim < NAME_SIM:
+                continue  # different names: a shared phone or DOB here is a ring signal, not a duplicate person
+            same_dob = bool(me["dob"]) and me["dob"] == o["dob"]
+            shared = sorted(set(me["phones"]) & set(o["phones"]))
+            pair = {"label": "Person", "a": f"Person:{me['id']}", "b": f"Person:{o['id']}",
+                    "aCaption": me["name"], "bCaption": o["name"], "nameSimilarity": sim}
+            if same_dob or shared:
+                basis = " + ".join([f"name similarity {sim}"] + (["same DOB"] if same_dob else [])
+                                   + ([f"shared phone {shared[0]}"] if shared else []))
+                conf = round(min(0.99, 0.6 * sim + 0.2 * same_dob + 0.2 * bool(shared)), 2)
+                created = _same_as("Person", "id", me["id"], o["id"], "person-name+dob/phone", conf, basis)
+                resolved.append({**pair, "method": "person-name+dob/phone", "confidence": conf, "basis": basis,
+                                 "created": created})
+            else:
+                rejected.append({**pair, "reason": f"names match ({sim}) but DOB differs ({me['dob']} vs "
+                                                   f"{o['dob']}) and no phone is shared: kept as different people"})
+    return {"claimId": claim_id, "resolved": resolved, "count": len(resolved),
+            "created": sum(r["created"] for r in resolved), "rejected": rejected}
+
+
+@app.post("/claims/{claim_id}/resolve")
+async def resolve(claim_id: str):
+    result = await db(_resolve, claim_id)
+    publish("resolve", result)
+    return result
+
+
+# ---------------------------------------------------------------- fraud ring detection
+
+# One multi-hop pattern finds every claim linked to a frontier claim through one shared identity:
+#   exact      Claim-[:REPAIRED_AT]->Shop<-[:REPAIRED_AT]-Claim                                  (2 hops)
+#              Claim-[:PAYS_TO]->BankAccount<-[:PAYS_TO]-Claim                                   (2 hops)
+#              Claim-[:FILED_BY]->Person-[:HAS_PHONE|LIVES_AT]->X<-[...]-Person<-[:FILED_BY]-Claim (4 hops)
+#              Claim-[:FILED_BY]->Person<-[:FILED_BY]-Claim  (same claimant twice)              (2 hops)
+#   resolved   the same, with exactly one SAME_AS hop between two nodes of one label, e.g.
+#              Claim->Person->Phone-[:SAME_AS]-Phone<-Person<-Claim                               (5 hops)
+#              Claim->Person-[:SAME_AS]-Person<-Claim                                             (3 hops)
+# Interior nodes may not be claims, so each match is a direct link through one (resolved) entity.
+RING_LINKS = """
+MATCH (c:Claim) WHERE c.id IN $ids
+MATCH p = (c)-[:%s*2..%d]-(o:Claim)
+WHERE o.id <> c.id AND none(n IN nodes(p)[1..-1] WHERE n:Claim)
+WITH c, o, [n IN nodes(p) WHERE n:Phone OR n:Address OR n:Shop OR n:BankAccount] AS idn,
+     [n IN nodes(p) WHERE n:Person] AS ppl, [r IN relationships(p) WHERE type(r) = 'SAME_AS'] AS same
+WHERE (size(same) = 0 AND (size(idn) = 1 OR (size(idn) = 0 AND size(ppl) = 1)))
+   OR (size(same) = 1 AND ((size(idn) = 2 AND labels(idn[0]) = labels(idn[1])) OR (size(idn) = 0 AND size(ppl) = 2)))
+WITH c, o, same, CASE WHEN size(idn) = 0 THEN ppl ELSE idn END AS v
+RETURN DISTINCT c.id AS from, o.id AS to,
+       CASE WHEN 'Phone' IN labels(v[0]) THEN 'phone' WHEN 'Address' IN labels(v[0]) THEN 'address'
+            WHEN 'Shop' IN labels(v[0]) THEN 'shop' WHEN 'BankAccount' IN labels(v[0]) THEN 'bank'
+            ELSE 'person' END AS kind,
+       [x IN v | coalesce(x.number, x.line, x.name, x.iban)] AS vals,
+       [x IN v | coalesce(x.number, x.line, x.id, x.iban)] AS keys,
+       [r IN same | r.method] AS methods, [r IN same | r.confidence] AS confs
+"""
+BASE_TYPES = "FILED_BY|HAS_PHONE|LIVES_AT|REPAIRED_AT|PAYS_TO"
+RING_EXACT = RING_LINKS % (BASE_TYPES, 4)
+RING_RESOLVED = RING_LINKS % (BASE_TYPES + "|SAME_AS", 5)
+MAX_DEGREES = 3  # follow links transitively: claim -> linked claims -> their linked claims -> ...
+# How unusual it is for unrelated claimants to share each kind of identity.
+WEIGHT = {"bank": 0.6, "person": 0.5, "phone": 0.45, "address": 0.35, "shop": 0.25}
+NOUN = {"bank": "bank account", "person": "claimant", "phone": "phone", "address": "address", "shop": "repair shop"}
+FLAG_AT = 0.3
+
+
+def _ring_scan(claim_id: str, resolved: bool) -> tuple[set[str], list[dict]]:
+    members, frontier, links = {claim_id}, {claim_id}, {}
+    for _ in range(MAX_DEGREES):
+        found = q(RING_RESOLVED if resolved else RING_EXACT, ids=sorted(frontier))
+        for r in found:
+            a, b, vals, keys = r["from"], r["to"], r["vals"], r["keys"]
+            if a > b:  # links are undirected: store each once, from < to
+                a, b, vals, keys = b, a, vals[::-1], keys[::-1]
+            links[(a, b, r["kind"], tuple(keys))] = {
+                "from": a, "to": b, "kind": r["kind"], "via": vals[0],
+                "resolvedVia": vals[1] if len(vals) > 1 else None, "resolved": len(vals) > 1,
+                "method": r["methods"][0] if r["methods"] else None,
+                "confidence": r["confs"][0] if r["confs"] else None, "keys": keys}
+        frontier = {r["to"] for r in found} - members
+        members |= frontier
+        if not frontier:
+            break
+    return members, [links[k] for k in sorted(links)]
+
+
+def _entities(links: list[dict]) -> list[dict]:
+    """Group links into real-world entities: nodes joined by a SAME_AS link count once."""
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            x = parent[x]
+        return x
+
+    for link in links:
+        ks = [f"{link['kind']}:{k}" for k in link["keys"]]
+        for k in ks[1:]:
+            parent[find(k)] = find(ks[0])
+    groups: dict[str, dict] = {}
+    for link in links:
+        g = groups.setdefault(find(f"{link['kind']}:{link['keys'][0]}"),
+                              {"kind": link["kind"], "claims": set(), "variants": set(), "byClaim": {}})
+        g["claims"].update((link["from"], link["to"]))
+        g["variants"].update(v for v in (link["via"], link["resolvedVia"]) if v)
+        g["byClaim"][link["from"]] = link["via"]  # the spelling each claim actually carries
+        g["byClaim"][link["to"]] = link["resolvedVia"] or link["via"]
+    return sorted(groups.values(), key=lambda g: (-WEIGHT[g["kind"]], -len(g["claims"]), min(g["variants"])))
+
+
+def _display(e: dict, claim_id: str) -> str:
+    return e["byClaim"].get(claim_id) or max(sorted(e["variants"]), key=list(e["byClaim"].values()).count)
+
+
+def _score(n_members: int, entities: list[dict]) -> float:
+    if n_members < 2:
+        return 0.0
+    identity = 1 - math.prod(1 - WEIGHT[e["kind"]] for e in entities)
+    size = min(1.0, (n_members - 1) / 4)  # 2 claims -> 0.25 ... 5+ claims -> 1.0
+    return round(identity * (0.6 + 0.4 * size), 2)
+
+
+def _level(score: float) -> str:
+    return "high" if score >= 0.7 else "medium" if score >= FLAG_AT else "low" if score > 0 else "none"
+
+
+def _ring(claim_id: str) -> dict:
+    need_claim(claim_id)
+    ex_members, ex_links = _ring_scan(claim_id, resolved=False)
+    members, links = _ring_scan(claim_id, resolved=True)
+    ex_score, entities = _score(len(ex_members), _entities(ex_links)), _entities(links)
+    score, others = _score(len(members), entities), sorted(members - {claim_id})
+    ex_others = sorted(ex_members - {claim_id})
+    before = {"unresolvedScore": ex_score, "unresolvedLevel": _level(ex_score),
+              "unresolvedMembers": [claim_id, *ex_others] if ex_others else []}
+    if not others:
+        q("MATCH (c:Claim {id: $id}) SET c.flagged = false, c.ringScore = 0.0", id=claim_id)
+        return {"claimId": claim_id, "members": [], "links": [], "shared": [], "score": 0.0, "level": "none",
+                "totalAmount": 0, "resolvedLinks": 0, **before,
+                "explanation": f"No other claim shares a phone, address, repair shop, bank account or claimant "
+                               f"identity with {claim_id}, even after identity resolution "
+                               f"(searched {MAX_DEGREES} degrees out)."}
+    level = _level(score)
+    total = q("MATCH (c:Claim) WHERE c.id IN $ids RETURN sum(c.amount) AS t", ids=sorted(members))[0]["t"]
+    q("MATCH (c:Claim) WHERE c.id IN $ids SET c.flagged = $f, c.ringScore = $s",
+      ids=sorted(members), f=score >= FLAG_AT, s=score)
+
+    def describe(e: dict) -> str:
+        variants, shown = sorted(e["variants"]), f"'{_display(e, claim_id)}'"
+        if len(variants) > 1:
+            shown += f" (resolved from {len(variants)} spellings: {' / '.join(variants)})"
+        return f"{NOUN[e['kind']]} {shown} links {len(e['claims'])} claims"
+
+    exact = (f"Exact matching links {claim_id} to {len(ex_others)} other claim(s) ({', '.join(ex_others)}; "
+             f"score {ex_score}, {_level(ex_score)})" if ex_others else f"Exact matching finds no claim linked to {claim_id}")
+    n_resolved = sum(link["resolved"] for link in links)
+    explanation = (f"{exact}. After identity resolution ({n_resolved} of {len(links)} links needed a SAME_AS hop) "
+                   f"it sits in a {len(members)}-claim ring ({', '.join(others)}) through {len(entities)} shared "
+                   f"identities: {'; '.join(describe(e) for e in entities)}. Combined exposure ${total:,.0f}. "
+                   f"Ring score {score} ({level}): unrelated claimants rarely share bank accounts, phones or "
+                   f"identities; a shared repair shop alone is weak evidence.")
+    return {"claimId": claim_id, "members": [claim_id, *others],
+            "links": [{k: v for k, v in link.items() if k != "keys"} for link in links],
+            "shared": [{"kind": e["kind"], "via": _display(e, claim_id), "variants": sorted(e["variants"]),
+                        "resolved": len(e["variants"]) > 1, "claims": sorted(e["claims"]),
+                        "variantByClaim": dict(sorted(e["byClaim"].items()))} for e in entities],
+            "score": score, "level": level, "totalAmount": total, "resolvedLinks": n_resolved, **before,
+            "explanation": explanation}
+
+
+@app.post("/claims/{claim_id}/ring")
+async def detect_ring(claim_id: str):
+    result = await db(_ring, claim_id)
+    publish("ring", result)
+    return result
+
+
+# ---------------------------------------------------------------- precedents
+
+def _precedents(text: str, limit: int) -> list[dict]:
+    # Only letters/digits reach the full-text parser (it rejects punctuation such as "(");
+    # lowercase so user words are never read as AND/OR/NOT operators.
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    if not words:
+        return q("""MATCH (p:Precedent) RETURN p.id AS id, p.summary AS summary, p.outcome AS outcome,
+                    0.0 AS score ORDER BY p.id LIMIT $l""", l=limit)
+    return q("""MATCH (p:Precedent)
+                SEARCH p IN (FULLTEXT INDEX precedent_summary FOR $text LIMIT $l) SCORE AS score
+                RETURN p.id AS id, p.summary AS summary, p.outcome AS outcome, score
+                ORDER BY score DESC, id""", text=" ".join(words), l=limit)
+
+
+@app.get("/precedents")
+async def precedents(q: str = "", limit: int = 5):
+    return await db(_precedents, q, max(1, min(limit, 50)))
+
+
+# ---------------------------------------------------------------- runs + attempts
+
+class RunIn(BaseModel):
+    wf: str
+    claimId: str
+    mode: Literal["durable", "naive"] = "durable"
+
+
+def _create_run(b: RunIn) -> dict:
+    need_claim(b.claimId)
+    existed = bool(q("MATCH (r:Run {wf: $wf}) RETURN r.wf AS wf", wf=b.wf))
+    run = q("""MERGE (r:Run {wf: $wf})
+               ON CREATE SET r.claimId = $claimId, r.mode = $mode, r.startedAt = $now
+               SET r.claimId = coalesce(r.claimId, $claimId), r.mode = coalesce(r.mode, $mode)
+               RETURN r {.*} AS r""", wf=b.wf, claimId=b.claimId, mode=b.mode, now=now_ms())[0]["r"]
+    return {**run, "created": not existed}
+
+
+@app.post("/runs")
+async def create_run(b: RunIn):
+    run = await db(_create_run, b)
+    publish("run", run)
+    return run
+
+
+@app.get("/runs")
+async def list_runs(claimId: str | None = None):
+    return await db(lambda: [r["r"] for r in q(
+        "MATCH (r:Run) WHERE $c IS NULL OR r.claimId = $c RETURN r {.*} AS r ORDER BY r.startedAt DESC",
+        c=claimId)])
+
+
+class AttemptStart(BaseModel):
+    wf: str
+    step: str
+    pid: int | None = None
+    mode: str | None = None
+
+
+def _start_attempt(b: AttemptStart) -> dict:
+    n = q("MATCH (a:StepAttempt {wf: $wf, step: $step}) RETURN count(a) AS n", wf=b.wf, step=b.step)[0]["n"] + 1
+    return q("""MERGE (r:Run {wf: $wf}) ON CREATE SET r.mode = $mode, r.startedAt = $now
+                CREATE (a:StepAttempt {id: $id, wf: $wf, step: $step, attempt: $n, pid: $pid, mode: $mode,
+                                       startedAt: $now, status: 'running', ledgerHit: false})
+                CREATE (a)-[:OF_RUN]->(r)
+                RETURN a {.*} AS a""", id=f"{b.wf}:{b.step}:{n}", wf=b.wf, step=b.step, n=n, pid=b.pid,
+             mode=b.mode, now=now_ms())[0]["a"]
+
+
+@app.post("/attempts/start")
+async def start_attempt(b: AttemptStart):
+    a = await db(_start_attempt, b)
+    publish("attempt_start", a)
+    return {"attemptId": a["id"], "attempt": a["attempt"]}
+
+
+class AttemptEnd(BaseModel):
+    status: str = "ok"
+    tokensIn: int = 0
+    tokensOut: int = 0
+    ledgerHit: bool = False
+    note: str | None = None
+
+
+def _end_attempt(attempt_id: str, b: AttemptEnd) -> dict:
+    rows = q("""MATCH (a:StepAttempt {id: $id})
+                SET a.status = $status, a.tokensIn = $tin, a.tokensOut = $tout, a.ledgerHit = $hit,
+                    a.note = $note, a.endedAt = $now
+                RETURN a {.*} AS a""", id=attempt_id, status=b.status, tin=b.tokensIn, tout=b.tokensOut,
+             hit=b.ledgerHit, note=b.note, now=now_ms())
+    if not rows:
+        raise NotFound(f"attempt {attempt_id} not found")
+    return rows[0]["a"]
+
+
+@app.post("/attempts/{attempt_id}/end")
+async def end_attempt(attempt_id: str, b: AttemptEnd):
+    a = await db(_end_attempt, attempt_id, b)
+    publish("attempt_end", a)
+    return {"ok": True, "attempt": a}
+
+
+# ---------------------------------------------------------------- step ledger
+
+class LedgerClaim(BaseModel):
+    key: str
+    owner: str | None = None
+
+
+def _ledger_claim(b: LedgerClaim) -> dict:
+    rows = q("MATCH (l:LedgerEntry {key: $key}) RETURN l {.*} AS l", key=b.key)
+    if rows:
+        e = rows[0]["l"]
+        if e["status"] == "done":
+            return {"status": "done", "resultJson": e.get("resultJson"), "owner": e.get("owner"), "key": b.key}
+        return {"status": "in_progress", "owner": e.get("owner"), "key": b.key}
+    q("""MERGE (l:LedgerEntry {key: $key})
+         ON CREATE SET l.status = 'in_progress', l.owner = $owner, l.createdAt = $now""",
+      key=b.key, owner=b.owner, now=now_ms())
+    return {"status": "acquired", "owner": b.owner, "key": b.key}
+
+
+@app.post("/ledger/claim")
+async def ledger_claim(b: LedgerClaim):
+    r = await db(_ledger_claim, b)
+    publish("ledger", r)
+    return r
+
+
+class LedgerComplete(BaseModel):
+    key: str
+    resultJson: Any = None
+
+
+def _ledger_complete(b: LedgerComplete) -> dict:
+    # First completion wins: a late duplicate finisher must not overwrite the recorded result.
+    rows = q("""MERGE (l:LedgerEntry {key: $key})
+                ON CREATE SET l.createdAt = $now, l.status = 'in_progress'
+                WITH l, l.status = 'done' AS already
+                SET l.resultJson = CASE WHEN already THEN l.resultJson ELSE $result END,
+                    l.completedAt = CASE WHEN already THEN l.completedAt ELSE $now END,
+                    l.status = 'done'
+                RETURN l {.*} AS l, already""", key=b.key, result=as_json_text(b.resultJson), now=now_ms())
+    return {**rows[0]["l"], "alreadyDone": rows[0]["already"]}
+
+
+@app.post("/ledger/complete")
+async def ledger_complete(b: LedgerComplete):
+    e = await db(_ledger_complete, b)
+    publish("ledger", e)
+    return {"ok": True, "alreadyDone": e["alreadyDone"]}
+
+
+def _ledger_get(key: str) -> dict:
+    rows = q("MATCH (l:LedgerEntry {key: $key}) RETURN l {.*} AS l", key=key)
+    if not rows:
+        raise NotFound(f"ledger entry {key} not found")
+    return rows[0]["l"]
+
+
+@app.get("/ledger/{key:path}")
+async def ledger_get(key: str):
+    return await db(_ledger_get, key)
+
+
+# ---------------------------------------------------------------- evidence, decisions, payouts
+
+def short_hash(*parts: str) -> str:
+    return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()[:16]
+
+
+class EvidenceIn(BaseModel):
+    claimId: str
+    kind: str
+    text: str
+    source: str | None = None
+    wf: str | None = None
+    step: str | None = None
+
+
+def _evidence(b: EvidenceIn) -> dict:
+    need_claim(b.claimId)
+    eid = "ev-" + short_hash(b.claimId, b.kind, b.text)
+    existed = bool(q("MATCH (e:Evidence {id: $id}) RETURN e.id AS id", id=eid))
+    e = q("""MATCH (c:Claim {id: $claimId})
+             MERGE (e:Evidence {id: $id})
+             ON CREATE SET e.claimId = $claimId, e.kind = $kind, e.text = $text, e.source = $source,
+                           e.wf = $wf, e.step = $step, e.createdAt = $now
+             MERGE (e)-[:ABOUT]->(c)
+             RETURN e {.*} AS e""", id=eid, now=now_ms(), **b.model_dump())[0]["e"]
+    return {**e, "created": not existed}
+
+
+@app.post("/evidence")
+async def add_evidence(b: EvidenceIn):
+    e = await db(_evidence, b)
+    publish("evidence", e)
+    return {"id": e["id"], "created": e["created"]}
+
+
+class DecisionIn(BaseModel):
+    claimId: str
+    wf: str
+    outcome: str
+    rationale: str
+    evidenceIds: list[str] = []
+
+
+def _decision(b: DecisionIn) -> dict:
+    need_claim(b.claimId)
+    # Same claim/wf/outcome/rationale -> same id, so a retried write is a no-op; a different
+    # decision for the same claim supersedes the latest earlier one.
+    did = "dec-" + short_hash(b.claimId, b.wf, b.outcome, b.rationale)
+    existed = bool(q("MATCH (d:Decision {id: $id}) RETURN d.id AS id", id=did))
+    q("""MATCH (c:Claim {id: $claimId})
+         MERGE (d:Decision {id: $id})
+         ON CREATE SET d.claimId = $claimId, d.wf = $wf, d.outcome = $outcome, d.rationale = $rationale,
+                       d.createdAt = $now
+         MERGE (d)-[:ABOUT]->(c)""",
+      id=did, claimId=b.claimId, wf=b.wf, outcome=b.outcome, rationale=b.rationale, now=now_ms())
+    based = q("""MATCH (d:Decision {id: $id}) UNWIND $eids AS eid MATCH (e:Evidence {id: eid})
+                 MERGE (d)-[:BASED_ON]->(e) RETURN e.id AS id""", id=did, eids=b.evidenceIds)
+    superseded = []
+    if not existed:
+        superseded = q("""MATCH (d:Decision {id: $id}), (old:Decision {claimId: $claimId})
+                          WHERE old.id <> d.id AND NOT EXISTS { (old)<-[:SUPERSEDES]-(:Decision) }
+                          MERGE (d)-[:SUPERSEDES]->(old) RETURN old.id AS id""", id=did, claimId=b.claimId)
+        q("MATCH (c:Claim {id: $claimId}) SET c.status = $outcome", claimId=b.claimId, outcome=b.outcome)
+    d = q("MATCH (d:Decision {id: $id}) RETURN d {.*} AS d", id=did)[0]["d"]
+    return {**d, "created": not existed, "evidenceIds": [r["id"] for r in based],
+            "supersedes": [r["id"] for r in superseded]}
+
+
+@app.post("/decisions")
+async def add_decision(b: DecisionIn):
+    d = await db(_decision, b)
+    publish("decision", d)
+    return {"id": d["id"], "created": d["created"], "supersedes": d["supersedes"]}
+
+
+class PayoutIn(BaseModel):
+    claimId: str
+    amount: float
+    approvedBy: str | None = None
+    wf: str | None = None
+
+
+def _payout(b: PayoutIn) -> dict:
+    need_claim(b.claimId)
+    p = q("""MERGE (p:Payout {claimId: $claimId})
+             ON CREATE SET p.amount = $amount, p.approvedBy = $approvedBy, p.wf = $wf, p.createdAt = $now,
+                           p.duplicateAttempts = 0, p.created = true
+             ON MATCH SET p.duplicateAttempts = p.duplicateAttempts + 1, p.created = false,
+                          p.lastDuplicateAt = $now, p.lastDuplicateWf = $wf
+             RETURN p {.*} AS p""", now=now_ms(), **b.model_dump())[0]["p"]
+    if p["created"]:
+        q("MATCH (c:Claim {id: $id}) SET c.status = 'paid'", id=b.claimId)
+    return p
+
+
+@app.post("/payouts")
+async def add_payout(b: PayoutIn):
+    p = await db(_payout, b)
+    publish("payout", p)
+    return {"created": p["created"], "duplicateAttempts": p["duplicateAttempts"], "payout": p}
+
+
+# ---------------------------------------------------------------- timeline
+
+def _timeline(wf: str) -> dict:
+    runs = q("MATCH (r:Run {wf: $wf}) RETURN r {.*} AS r", wf=wf)
+    attempts = [r["a"] for r in q(
+        "MATCH (a:StepAttempt {wf: $wf}) RETURN a {.*} AS a ORDER BY a.startedAt, a.attempt", wf=wf)]
+    if not runs and not attempts:
+        raise NotFound(f"run {wf} not found")
+    run = runs[0]["r"] if runs else None
+    ledger = [r["l"] for r in q(
+        "MATCH (l:LedgerEntry) WHERE l.key STARTS WITH $p RETURN l {.*} AS l ORDER BY l.createdAt", p=wf + ":")]
+    decisions = [{**r["d"], "evidenceIds": r["ev"], "supersedes": r["sup"]} for r in q(
+        """MATCH (d:Decision {wf: $wf})
+           OPTIONAL MATCH (d)-[:BASED_ON]->(e:Evidence)
+           OPTIONAL MATCH (d)-[:SUPERSEDES]->(o:Decision)
+           WITH d, collect(DISTINCT e.id) AS ev, collect(DISTINCT o.id) AS sup
+           RETURN d {.*} AS d, ev, sup ORDER BY d.createdAt""", wf=wf)]
+    evidence = [r["e"] for r in q(
+        "MATCH (e:Evidence {wf: $wf}) RETURN e {.*} AS e ORDER BY e.createdAt", wf=wf)]
+    claim_id = run.get("claimId") if run else None
+    payout = q("MATCH (p:Payout {claimId: $c}) RETURN p {.*} AS p", c=claim_id) if claim_id else []
+    since = run.get("startedAt", 0) if run else 0
+    chaos = [r["x"] for r in q(
+        "MATCH (x:Chaos) WHERE x.wf = $wf OR (x.wf IS NULL AND x.ts >= $since) RETURN x {.*} AS x ORDER BY x.ts",
+        wf=wf, since=since)]
+    return {"run": run, "attempts": attempts, "ledger": ledger, "decisions": decisions,
+            "payout": payout[0]["p"] if payout else None, "evidence": evidence, "chaos": chaos}
+
+
+@app.get("/runs/{wf}/timeline")
+async def timeline(wf: str):
+    return await db(_timeline, wf)
+
+
+# ---------------------------------------------------------------- worker heartbeat
+
+class Heartbeat(BaseModel):
+    id: str
+    pid: int | None = None
+
+
+@app.post("/worker/heartbeat")
+async def heartbeat(b: Heartbeat):
+    _worker.update(id=b.id, pid=b.pid, lastBeat=now_ms())
+    publish_worker_if_changed()  # flip to alive (or new pid) is broadcast immediately, not on the next tick
+    await db(lambda: q("MERGE (w:Worker {id: $id}) SET w.pid = $pid, w.lastBeat = $t",
+                       id=b.id, pid=b.pid, t=_worker["lastBeat"]))
+    return {"ok": True}
+
+
+@app.get("/worker/status")
+async def get_worker_status():
+    return worker_status()
+
+
+# ---------------------------------------------------------------- SSE + chaos
+
+class ChaosIn(BaseModel):
+    model_config = ConfigDict(extra="allow")  # the orchestrator posts this right before dying: never 422 it
+    kind: str = "kill"
+    detail: Any = None
+    wf: str | None = None
+
+
+@app.post("/events/chaos")
+async def chaos(b: ChaosIn):
+    data = b.model_dump()
+    ts = now_ms()
+    await db(lambda: q("""CREATE (x:Chaos {id: $id, kind: $kind, detail: $detail, wf: $wf, ts: $ts})""",
+                       id=f"chaos-{ts}-{short_hash(json.dumps(data, default=str))[:6]}", kind=b.kind,
+                       detail=as_json_text(b.detail), wf=b.wf, ts=ts))
+    publish("chaos", data)
+    return {"ok": True}
+
+
+@app.get("/events")
+async def events():
+    sub: asyncio.Queue = asyncio.Queue(maxsize=1000)
+    _subs.add(sub)
+
+    async def stream():
+        try:
+            # Current worker state first, so a freshly connected UI never has to guess.
+            yield {"event": "worker", "data": json.dumps({"type": "worker", "data": worker_status(), "ts": now_ms()})}
+            while True:
+                msg = await sub.get()
+                yield {"event": msg["type"], "data": json.dumps(msg, default=str)}
+        finally:
+            _subs.discard(sub)
+
+    return EventSourceResponse(stream(), ping=10)

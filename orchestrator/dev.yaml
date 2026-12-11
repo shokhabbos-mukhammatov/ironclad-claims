@@ -1,0 +1,14 @@
+version: 1
+common:
+  appLogDestination: console
+apps:
+  - appID: ironclad-orchestrator
+    appDirPath: ./
+    command: ["python", "main.py"]
+    appPort: 8002
+    env:
+      APP_PORT: "8002"
+      IRONCLAD_AGENTS_MODE: "stub"
+      IRONCLAD_APPROVAL_TIMEOUT_S: "600"
+      # stub agents die with the worker, so nothing completes their ledger entry: don't wait long
+      IRONCLAD_LEDGER_WAIT_S: "20"

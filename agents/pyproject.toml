@@ -1,0 +1,16 @@
+[project]
+name = "ironclad-agents"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "a2a-sdk[http-server]==0.3.26",
+    "click>=8.5.1",
+    "crewai[anthropic]>=1.15.52",
+    "httpx>=0.28.1",
+    "opentelemetry-exporter-otlp>=1.46.1",
+    "opentelemetry-instrumentation-httpx>=0.67b1",
+    "opentelemetry-instrumentation-starlette>=0.67b1",
+    "opentelemetry-sdk>=1.46.1",
+    "python-dotenv>=1.2.4",
+    "uvicorn>=0.56.0",
+]
