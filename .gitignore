@@ -12,3 +12,5 @@ node_modules/
 # Internal working docs stay local; only the public README is published
 *.md
 !/README.md
+!/WHY-IT-MATTERS.md
+e2e/output/

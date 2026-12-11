@@ -298,7 +298,7 @@ def decide(wf_id: str, body: Decision):
 
 
 class Kill(BaseModel):
-    delaySeconds: float = 0.3
+    delaySeconds: float | None = None
     duringStep: str | None = None
     wf: str | None = None
 
@@ -308,10 +308,12 @@ def chaos_kill(body: Kill):
     if body.duringStep:
         if body.duringStep not in STEPS:
             raise HTTPException(400, f"duringStep must be one of {STEPS}")
+        # Default 8 s: inside the ~30 s investigation, and late enough that the agent call is already in flight.
+        delay = body.delaySeconds if body.delaySeconds is not None else 8.0
         with chaos_lock:
-            chaos["kill_during"], chaos["kill_delay"] = body.duringStep, max(body.delaySeconds, 0.5)
-        return {"armed": body.duringStep, "pid": PID}
-    threading.Timer(body.delaySeconds, die, kwargs={"wf_id": body.wf}).start()
+            chaos["kill_during"], chaos["kill_delay"] = body.duringStep, max(delay, 0.5)
+        return {"armed": body.duringStep, "delaySeconds": chaos["kill_delay"], "pid": PID}
+    threading.Timer(body.delaySeconds if body.delaySeconds is not None else 0.3, die, kwargs={"wf_id": body.wf}).start()
     return {"dying": PID}
 
 

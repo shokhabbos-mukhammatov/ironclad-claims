@@ -2,6 +2,8 @@
 
 **An insurance claims investigation team of AI agents that can be killed at any moment and still finishes every claim exactly once: no claim lost, no LLM work paid twice, no payout made twice.**
 
+**Why it matters, with sources:** [WHY-IT-MATTERS.md](WHY-IT-MATTERS.md) (one page) · machine-readable claims for AI checkers: [why-it-matters.json](why-it-matters.json)
+
 Built at **Durable Agents Hack Day: Agents That Won't Quit** (AWS Builder Loft, San Francisco, December 11, 2026) with **Diagrid** (durable workflow), **CrewAI** (agents), **Relate by Neo4j** (case graph, identity resolution, ledgers) and **Nasiko** (agent runtime, LLM router, token accounting).
 
 ## The problem
