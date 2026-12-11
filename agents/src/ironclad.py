@@ -19,10 +19,9 @@ import uuid
 from typing import Any
 
 import httpx
+import relate_tools
 from crewai import LLM, Agent, Crew, Process, Task
 from crewai.tools import tool
-
-import relate_tools
 from relate_tools import GRAPH_URL  # noqa: F401  (logged by __main__)
 from relate_tools import graph as _graph
 
@@ -52,6 +51,7 @@ def ledger_complete(key: str, result: dict) -> dict:
 
 # ---------------------------------------------------------------- CrewAI tools (via Nasiko's MCP gateway)
 
+
 class ToolDenied(Exception):
     """Nasiko's access policy refused the call (blocked, or needs approval)."""
 
@@ -59,8 +59,12 @@ class ToolDenied(Exception):
 def _mcp_call(name: str, args: dict, traceparent: str) -> str:
     """tools/call through Nasiko's gateway. The traceparent names the Nasiko flow of this turn: the
     gateway resolves the user from it and requires this agent to be a participant of that flow."""
-    rpc = {"jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": "tools/call",
-           "params": {"name": f"{MCP_PREFIX}__{name}", "arguments": args}}
+    rpc = {
+        "jsonrpc": "2.0",
+        "id": uuid.uuid4().hex,
+        "method": "tools/call",
+        "params": {"name": f"{MCP_PREFIX}__{name}", "arguments": args},
+    }
     r = _mcp_http.post(MCP_URL, json=rpc, headers={"Authorization": f"Bearer {MCP_TOKEN}", "traceparent": traceparent})
     r.raise_for_status()
     body = r.json()
@@ -79,6 +83,7 @@ def turn_tools(traceparent: str | None, stats: dict) -> dict:
     stats.update(via="nasiko-mcp" if via_mcp else "http", mcp=0, fallback=0, denied=0)
     try:  # run tool calls in this turn's OTel context, so instrumented httpx keeps the flow's trace id
         from opentelemetry import context as otel_context
+
         otel_ctx = otel_context.get_current()
     except ImportError:
         otel_context = otel_ctx = None
@@ -122,6 +127,7 @@ def turn_tools(traceparent: str | None, stats: dict) -> dict:
 
 # ---------------------------------------------------------------- helpers
 
+
 def make_llm(traceparent: str | None) -> LLM:
     # No temperature/top_p/top_k: Claude Opus 5.5 rejects sampling params.
     kw: dict[str, Any] = {"model": f"anthropic/{MODEL}", "max_tokens": MAX_TOKENS, "timeout": 180}
@@ -159,6 +165,7 @@ def _usage(crew_output: Any) -> tuple[int, int, int]:
 
 # ---------------------------------------------------------------- roles
 
+
 def run_intake(claim_id: str, wf: str, payload: dict, llm_factory, tools: dict) -> tuple[dict, Any]:
     analyst = Agent(
         role="Claims Intake Analyst",
@@ -179,9 +186,9 @@ def run_intake(claim_id: str, wf: str, payload: dict, llm_factory, tools: dict) 
             "red flag that a fraud investigator should look at."
         ),
         expected_output=(
-            "Only a JSON object, no prose: {\"summary\": \"2-3 sentence summary of the claim\", "
-            "\"entities\": [\"short entity description\", ...] (max 6), "
-            "\"redFlags\": [\"one specific red flag per item\", ...] (max 6)}"
+            'Only a JSON object, no prose: {"summary": "2-3 sentence summary of the claim", '
+            '"entities": ["short entity description", ...] (max 6), '
+            '"redFlags": ["one specific red flag per item", ...] (max 6)}'
         ),
         agent=analyst,
     )
@@ -237,10 +244,10 @@ def run_investigator(claim_id: str, wf: str, payload: dict, llm_factory, tools: 
             "to the Special Investigations Unit)."
         ),
         expected_output=(
-            "Only a JSON object, no prose: {\"recommendation\": \"approve\" or \"deny_refer\", "
-            "\"confidence\": number 0..1, \"rationale\": \"3-5 sentences citing graph facts and precedents\", "
-            "\"ringMembers\": [claim ids], \"keyFindings\": [\"one fact per item\", ...] (max 5), "
-            "\"precedentIds\": [ids of precedents you relied on]}"
+            'Only a JSON object, no prose: {"recommendation": "approve" or "deny_refer", '
+            '"confidence": number 0..1, "rationale": "3-5 sentences citing graph facts and precedents", '
+            '"ringMembers": [claim ids], "keyFindings": ["one fact per item", ...] (max 5), '
+            '"precedentIds": [ids of precedents you relied on]}'
         ),
         agent=investigator,
         context=[map_task],
@@ -254,7 +261,9 @@ def run_investigator(claim_id: str, wf: str, payload: dict, llm_factory, tools: 
     findings = [str(x) for x in data.get("keyFindings", [])][:5]
     ev_ids = [write_evidence(claim_id, "finding", t, "investigator-crew", wf, step) for t in findings]
     for pid in data.get("precedentIds", [])[:3]:
-        ev_ids.append(write_evidence(claim_id, "precedent", f"Relied on precedent {pid}", "investigator-crew", wf, step))
+        ev_ids.append(
+            write_evidence(claim_id, "precedent", f"Relied on precedent {pid}", "investigator-crew", wf, step)
+        )
     prior = [e for e in (payload.get("evidenceIds") or []) if e not in ev_ids]
     result = {
         "recommendation": rec,

@@ -1639,9 +1639,698 @@
           "dev run -f dev.yaml --project default --approve"
         ]
       }
+    },
+    {
+      "scenario": "ring-sweep-crash",
+      "n": 7,
+      "title": "Ring sweep: worker killed mid-fan-out; every child completes, 1 investigator turn each, 1 referral, no payout",
+      "claim": "CLM-1017",
+      "mode": "sweep",
+      "wf": "sweep-CLM-1017-786204",
+      "pass": true,
+      "error": null,
+      "key": {
+        "ringKey": "ring:CLM-1004,CLM-1009,CLM-1013,CLM-1017,CLM-1022",
+        "members": [
+          "CLM-1017",
+          "CLM-1004",
+          "CLM-1009",
+          "CLM-1013",
+          "CLM-1022"
+        ],
+        "exactMatchMembersBefore": [
+          "CLM-1017",
+          "CLM-1013"
+        ],
+        "killedChild": "sweep-CLM-1017-786204:CLM-1009",
+        "workerPids": [
+          29128,
+          32232
+        ],
+        "crash": {
+          "killAfterFirstInvestigateS": 8,
+          "workerUpAfterKillS": 30,
+          "allChildrenDoneAfterKillS": 129,
+          "finishedBeforeKill": [],
+          "stepsFinishedBeforeKill": 10,
+          "reExecutedAfterKill": 0,
+          "workerLogNoAgentLines": 0,
+          "workerLogLedgerHitLines": 5
+        },
+        "children": [
+          {
+            "claimId": "CLM-1017",
+            "wf": "sweep-CLM-1017-786204:CLM-1017",
+            "diagrid": "completed",
+            "recommendation": "deny_refer",
+            "atKill": "intake: ledger hit in 3.9 s",
+            "relateAttempts": [
+              "ingest_claim#1 done pid 29128",
+              "intake#1 running pid 29128",
+              "intake#2 done pid 32232 ledgerHit",
+              "detect_ring#1 done pid 32232",
+              "investigate#1 done pid 32232",
+              "record_recommendation#1 done pid 32232"
+            ],
+            "nasiko": {
+              "byStep": {
+                "intake": {
+                  "turns": 1,
+                  "tokens": 2903,
+                  "costUsd": 0.024156
+                },
+                "investigate": {
+                  "turns": 1,
+                  "tokens": 29655,
+                  "costUsd": 0.156529
+                }
+              },
+              "totals": {
+                "turns": 2,
+                "tokens": 32558,
+                "costUsd": 0.180685
+              },
+              "sessionUrl": "http://localhost:8080/sessions/ironclad-sweep-CLM-1017-786204:CLM-1017"
+            },
+            "diagridSteps": {
+              "record_recommendation": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "investigate": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "detect_ring": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "intake": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "ingest_claim": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              }
+            }
+          },
+          {
+            "claimId": "CLM-1004",
+            "wf": "sweep-CLM-1017-786204:CLM-1004",
+            "diagrid": "completed",
+            "recommendation": "deny_refer",
+            "atKill": "intake: ledger hit in 3.9 s",
+            "relateAttempts": [
+              "ingest_claim#1 done pid 29128",
+              "intake#1 running pid 29128",
+              "intake#2 done pid 32232 ledgerHit",
+              "detect_ring#1 done pid 32232",
+              "investigate#1 done pid 32232",
+              "record_recommendation#1 done pid 32232"
+            ],
+            "nasiko": {
+              "byStep": {
+                "intake": {
+                  "turns": 1,
+                  "tokens": 2840,
+                  "costUsd": 0.023211
+                },
+                "investigate": {
+                  "turns": 1,
+                  "tokens": 19740,
+                  "costUsd": 0.124705
+                }
+              },
+              "totals": {
+                "turns": 2,
+                "tokens": 22580,
+                "costUsd": 0.147916
+              },
+              "sessionUrl": "http://localhost:8080/sessions/ironclad-sweep-CLM-1017-786204:CLM-1004"
+            },
+            "diagridSteps": {
+              "record_recommendation": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "investigate": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "detect_ring": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "intake": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "ingest_claim": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              }
+            }
+          },
+          {
+            "claimId": "CLM-1009",
+            "wf": "sweep-CLM-1017-786204:CLM-1009",
+            "diagrid": "completed",
+            "recommendation": "deny_refer",
+            "atKill": "investigate: ledger hit in 16.4 s",
+            "relateAttempts": [
+              "ingest_claim#1 done pid 29128",
+              "intake#1 done pid 29128",
+              "detect_ring#1 done pid 29128",
+              "investigate#1 running pid 29128",
+              "investigate#2 done pid 32232 ledgerHit",
+              "record_recommendation#1 done pid 32232"
+            ],
+            "nasiko": {
+              "byStep": {
+                "intake": {
+                  "turns": 1,
+                  "tokens": 2761,
+                  "costUsd": 0.021676
+                },
+                "investigate": {
+                  "turns": 1,
+                  "tokens": 18667,
+                  "costUsd": 0.124641
+                }
+              },
+              "totals": {
+                "turns": 2,
+                "tokens": 21428,
+                "costUsd": 0.146317
+              },
+              "sessionUrl": "http://localhost:8080/sessions/ironclad-sweep-CLM-1017-786204:CLM-1009"
+            },
+            "diagridSteps": {
+              "record_recommendation": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "investigate": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "detect_ring": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "intake": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "ingest_claim": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              }
+            }
+          },
+          {
+            "claimId": "CLM-1013",
+            "wf": "sweep-CLM-1017-786204:CLM-1013",
+            "diagrid": "completed",
+            "recommendation": "deny_refer",
+            "atKill": "intake: ledger hit in 3.9 s",
+            "relateAttempts": [
+              "ingest_claim#1 done pid 29128",
+              "intake#1 running pid 29128",
+              "intake#2 done pid 32232 ledgerHit",
+              "detect_ring#1 done pid 32232",
+              "investigate#1 done pid 32232",
+              "record_recommendation#1 done pid 32232"
+            ],
+            "nasiko": {
+              "byStep": {
+                "intake": {
+                  "turns": 1,
+                  "tokens": 2921,
+                  "costUsd": 0.024981
+                },
+                "investigate": {
+                  "turns": 1,
+                  "tokens": 25157,
+                  "costUsd": 0.129868
+                }
+              },
+              "totals": {
+                "turns": 2,
+                "tokens": 28078,
+                "costUsd": 0.154849
+              },
+              "sessionUrl": "http://localhost:8080/sessions/ironclad-sweep-CLM-1017-786204:CLM-1013"
+            },
+            "diagridSteps": {
+              "record_recommendation": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "investigate": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "detect_ring": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "intake": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "ingest_claim": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              }
+            }
+          },
+          {
+            "claimId": "CLM-1022",
+            "wf": "sweep-CLM-1017-786204:CLM-1022",
+            "diagrid": "completed",
+            "recommendation": "deny_refer",
+            "atKill": "investigate: ledger hit in 51.5 s",
+            "relateAttempts": [
+              "ingest_claim#1 done pid 29128",
+              "intake#1 done pid 29128",
+              "detect_ring#1 done pid 29128",
+              "investigate#1 running pid 29128",
+              "investigate#2 done pid 32232 ledgerHit",
+              "record_recommendation#1 done pid 32232"
+            ],
+            "nasiko": {
+              "byStep": {
+                "intake": {
+                  "turns": 1,
+                  "tokens": 2784,
+                  "costUsd": 0.022271
+                },
+                "investigate": {
+                  "turns": 1,
+                  "tokens": 27794,
+                  "costUsd": 0.127721
+                }
+              },
+              "totals": {
+                "turns": 2,
+                "tokens": 30578,
+                "costUsd": 0.149992
+              },
+              "sessionUrl": "http://localhost:8080/sessions/ironclad-sweep-CLM-1017-786204:CLM-1022"
+            },
+            "diagridSteps": {
+              "record_recommendation": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "investigate": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "detect_ring": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "intake": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              },
+              "ingest_claim": {
+                "scheduled": 1,
+                "completed": 1,
+                "failed": 0
+              }
+            }
+          }
+        ],
+        "referral": {
+          "ringKey": "ring:CLM-1004,CLM-1009,CLM-1013,CLM-1017,CLM-1022",
+          "wf": "sweep-CLM-1017-786204",
+          "status": "confirmed",
+          "duplicateAttempts": 0,
+          "referredClaims": [
+            "CLM-1017",
+            "CLM-1004",
+            "CLM-1009",
+            "CLM-1013",
+            "CLM-1022"
+          ]
+        },
+        "payouts": 0,
+        "parentNasiko": {
+          "notify": {
+            "turns": 1,
+            "tokens": 3211,
+            "costUsd": 0.027637
+          }
+        },
+        "totalCostUsd": 0.807,
+        "totalTokens": 138433,
+        "parentTotals": {
+          "turns": 1,
+          "tokens": 3211,
+          "costUsd": 0.027637
+        }
+      },
+      "checks": [
+        {
+          "name": "live sweep page (no SIMULATED banner, no mock=1)",
+          "pass": true,
+          "actual": "/sweeps/sweep-CLM-1017-786204?claim=CLM-1017"
+        },
+        {
+          "name": "Diagrid: parent and all 5 children COMPLETED",
+          "pass": true,
+          "actual": {
+            "parent": "completed",
+            "children": {
+              "CLM-1017": "completed",
+              "CLM-1004": "completed",
+              "CLM-1009": "completed",
+              "CLM-1013": "completed",
+              "CLM-1022": "completed"
+            }
+          }
+        },
+        {
+          "name": "kill recorded mid-fan-out (during a child's investigate)",
+          "pass": true,
+          "actual": {
+            "detail": "{\"pid\": 29128, \"duringStep\": \"investigate\"}",
+            "id": "chaos-1797023094344-a12c54",
+            "kind": "kill",
+            "ts": 1797023094344,
+            "wf": "sweep-CLM-1017-786204:CLM-1009"
+          }
+        },
+        {
+          "name": "Nasiko: exactly 1 investigator turn per child",
+          "pass": true,
+          "actual": {
+            "CLM-1017": 1,
+            "CLM-1004": 1,
+            "CLM-1009": 1,
+            "CLM-1013": 1,
+            "CLM-1022": 1
+          }
+        },
+        {
+          "name": "Nasiko: no agent step paid twice (each child 1 intake turn, parent 1 notify turn)",
+          "pass": true,
+          "actual": {
+            "intake": {
+              "CLM-1017": 1,
+              "CLM-1004": 1,
+              "CLM-1009": 1,
+              "CLM-1013": 1,
+              "CLM-1022": 1
+            },
+            "parentNotify": 1
+          }
+        },
+        {
+          "name": "children that finished before the kill have no attempts after it",
+          "pass": true,
+          "actual": {
+            "finishedBeforeKill": []
+          }
+        },
+        {
+          "name": "steps finished before the kill were not re-executed (replayed from Diagrid history)",
+          "pass": true,
+          "actual": {
+            "finishedBeforeKill": 10,
+            "reExecuted": []
+          }
+        },
+        {
+          "name": "in-flight agent steps recovered: ledger hit, or re-sent with still exactly 1 Nasiko turn",
+          "pass": true,
+          "actual": [
+            {
+              "claimId": "CLM-1017",
+              "step": "intake",
+              "recovery": "ledger hit",
+              "turns": 1,
+              "recoveredInS": 3.9
+            },
+            {
+              "claimId": "CLM-1004",
+              "step": "intake",
+              "recovery": "ledger hit",
+              "turns": 1,
+              "recoveredInS": 3.9
+            },
+            {
+              "claimId": "CLM-1009",
+              "step": "investigate",
+              "recovery": "ledger hit",
+              "turns": 1,
+              "recoveredInS": 16.4
+            },
+            {
+              "claimId": "CLM-1013",
+              "step": "intake",
+              "recovery": "ledger hit",
+              "turns": 1,
+              "recoveredInS": 3.9
+            },
+            {
+              "claimId": "CLM-1022",
+              "step": "investigate",
+              "recovery": "ledger hit",
+              "turns": 1,
+              "recoveredInS": 51.5
+            }
+          ]
+        },
+        {
+          "name": "exactly 1 referral for the ring, filed by this sweep, confirmed (duplicateAttempts >= 0)",
+          "pass": true,
+          "actual": [
+            {
+              "ringKey": "ring:CLM-1004,CLM-1009,CLM-1013,CLM-1017,CLM-1022",
+              "wf": "sweep-CLM-1017-786204",
+              "status": "confirmed",
+              "duplicateAttempts": 0,
+              "decidedBy": "adjuster.on.stage"
+            }
+          ]
+        },
+        {
+          "name": "one ring decision from the UI: adjuster_decision raised once on the parent",
+          "pass": true,
+          "actual": {
+            "events": 1,
+            "decision": {
+              "approved": false,
+              "approver": "adjuster.on.stage"
+            }
+          }
+        },
+        {
+          "name": "no payouts: ring denied, every member denied-referred",
+          "pass": true,
+          "actual": {
+            "payouts": 0,
+            "outcome": "denied-referred",
+            "memberPayouts": [],
+            "outcomes": [
+              "denied-referred",
+              "denied-referred",
+              "denied-referred",
+              "denied-referred",
+              "denied-referred"
+            ]
+          }
+        }
+      ],
+      "video": "ring-sweep-crash-sweep-CLM-1017-786204-2026-12-11T21-03-54.webm",
+      "screenshots": [
+        "ring-sweep-crash-2026-12-11T21-03-54-1-crash.png",
+        "ring-sweep-crash-2026-12-11T21-03-54-2-gate.png",
+        "ring-sweep-crash-2026-12-11T21-03-54-done.png",
+        "ring-sweep-crash-2026-12-11T21-03-54-child-receipt.png"
+      ],
+      "evidence": {
+        "output": {
+          "claimId": "CLM-1017",
+          "ringKey": "ring:CLM-1004,CLM-1009,CLM-1013,CLM-1017,CLM-1022",
+          "members": [
+            "CLM-1017",
+            "CLM-1004",
+            "CLM-1009",
+            "CLM-1013",
+            "CLM-1022"
+          ],
+          "recommendations": {
+            "CLM-1017": "deny_refer",
+            "CLM-1004": "deny_refer",
+            "CLM-1009": "deny_refer",
+            "CLM-1013": "deny_refer",
+            "CLM-1022": "deny_refer"
+          },
+          "referral": {
+            "ringKey": "ring:CLM-1004,CLM-1009,CLM-1013,CLM-1017,CLM-1022",
+            "created": true,
+            "summary": "Fraud ring of 5 claims (CLM-1017, CLM-1004, CLM-1009, CLM-1013, CLM-1022), combined exposure $97,050, ring score 0.83. 5 of 5 independent investigations recommend deny and refer to SIU.",
+            "referredClaims": [
+              "CLM-1017",
+              "CLM-1004",
+              "CLM-1009",
+              "CLM-1013",
+              "CLM-1022"
+            ]
+          },
+          "decision": {
+            "approved": false,
+            "approver": "adjuster.on.stage"
+          },
+          "outcome": "denied-referred",
+          "referralStatus": "confirmed",
+          "payouts": 0
+        },
+        "relateAttempts": [
+          {
+            "step": "resolve_ring",
+            "attempt": 1,
+            "status": "done",
+            "pid": 29128,
+            "ledgerHit": false
+          },
+          {
+            "step": "refer_ring",
+            "attempt": 1,
+            "status": "done",
+            "pid": 32232,
+            "ledgerHit": false
+          },
+          {
+            "step": "adjuster_gate",
+            "attempt": 1,
+            "status": "done",
+            "pid": 32232,
+            "ledgerHit": false
+          },
+          {
+            "step": "settle_ring",
+            "attempt": 1,
+            "status": "done",
+            "pid": 32232,
+            "ledgerHit": false
+          },
+          {
+            "step": "notify",
+            "attempt": 1,
+            "status": "done",
+            "pid": 32232,
+            "ledgerHit": false
+          }
+        ],
+        "payout": null,
+        "chaos": [
+          {
+            "kind": "kill",
+            "detail": "{\"pid\": 29128, \"duringStep\": \"investigate\"}",
+            "wf": "sweep-CLM-1017-786204:CLM-1009"
+          }
+        ],
+        "nasiko": {
+          "sessionUrl": "http://localhost:8080/sessions/ironclad-sweep-CLM-1017-786204",
+          "totals": {
+            "turns": 1,
+            "tokens": 3211,
+            "costUsd": 0.027637
+          },
+          "byStep": {
+            "notify": {
+              "turns": 1,
+              "tokens": 3211,
+              "costUsd": 0.027637
+            }
+          }
+        },
+        "diagrid": {
+          "status": "completed",
+          "steps": {
+            "notify": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "settle_ring": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "adjuster_gate": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "refer_ring": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            },
+            "resolve_ring": {
+              "scheduled": 1,
+              "completed": 1,
+              "failed": 0
+            }
+          },
+          "events": {
+            "ExecutionCompleted": 1,
+            "TaskCompleted": 5,
+            "TaskScheduled": 5,
+            "EventRaised": 1,
+            "TimerCreated": 1,
+            "ChildWorkflowInstanceCompleted": 5,
+            "ChildWorkflowInstanceCreated": 5,
+            "ExecutionStarted": 1
+          },
+          "consoleUrl": "https://catalyst.diagrid.io/workflows/ironclad-orchestrator/sweep-CLM-1017-786204?project=default"
+        }
+      },
+      "startedAt": "2026-12-11T21:03:54.740Z",
+      "finishedAt": "2026-12-11T21:09:00.650Z",
+      "liveStateAfter": {
+        "ok": true,
+        "pid": 32232,
+        "agents": "nasiko",
+        "devRun": [
+          "dev run -f dev.yaml --project default --approve"
+        ]
+      }
     }
   ],
-  "updatedAt": "2026-12-11T20:31:43.335Z",
+  "updatedAt": "2026-12-11T21:09:00.651Z",
   "failedApproaches": [
     {
       "scenario": "crash-during-settle",

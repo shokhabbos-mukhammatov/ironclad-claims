@@ -9,9 +9,9 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { args, GRAPH, ORCH, UI, HERE, ROOT, log, sleep, api, until, timeline, attempts, workerStatus, runStatus, nasiko,
   startWorker, waitWorkerDown, waitWorkerUp, waitDevSessionGone, killWorkerNow, devRunSessions, diagridRun,
-  acquireLease, releaseLease, openStage } from "./lib.mjs";
+  acquireLease, releaseLease, openStage, OUT } from "./lib.mjs";
 
-const OWNER = "chaos-agent";
+const OWNER = "e2e-sweep-agent";
 const TIMEOUT_YAML = path.join(HERE, "dev-timeout.yaml");
 const RESULTS = path.join(HERE, "RESULTS.json");
 let stamp = "";
@@ -269,6 +269,146 @@ async function approvalTimeout({ sc, stage, check, state }) {
   return { st, nas, tl, dg, key: { approver: st.output?.decision?.approver, outcome: st.output?.outcome, escalatedAfterS: waitedS, diagridTimerS: dgPark?.timers.map((t) => t.seconds), waitingExternalEventWhileParked: dgPark?.waitingExternalEvent, payouts: tl.payout ? 1 : 0, ...totals(nas) } };
 }
 
+const sweepRead = (wf) => api("GET", `${GRAPH}/sweeps/${encodeURIComponent(wf)}`);
+const AGENT_STEPS = new Set(["intake", "investigate", "notify"]);
+
+/** Ring sweep: a parent workflow fans out one Diagrid child workflow per ring member; the worker is killed mid-fan-out. */
+async function ringSweepCrash({ sc, stage, check, state }) {
+  const { page } = stage;
+  // Soft reset (SAME_AS edges + ring flags only; evidence runs stay), so the sweep's resolve_ring reveals the ring live.
+  log(execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(ROOT, "demo-reset.ps1")]).toString().trim());
+  const exact = await api("GET", `${GRAPH}/claims/${sc.claim}/ring`);
+  const refsBefore = await api("GET", `${GRAPH}/referrals`);
+  await page.reload({ waitUntil: "networkidle" });
+  await stage.caption(`Scenario 7: a team of agents sweeps a fraud ring, and the worker is killed in the middle of it. Identities are unresolved: exact matching links ${sc.claim} to ${Math.max(0, exact.unresolvedMembers.length - 1)} other claim(s).`, 5000);
+  // The desk offers "Sweep ring" only on flagged claims (none after the reset); the claim's theater offers it for any ring claim.
+  const prior = (await api("GET", `${GRAPH}/runs`)).find((r) => r.claimId === sc.claim && r.wf.startsWith("claim-") && r.mode === "durable");
+  await page.goto(`${UI}/runs/${encodeURIComponent(prior.wf)}?claim=${sc.claim}`, { waitUntil: "networkidle" });
+  const sweepBtn = page.getByRole("button", { name: `Sweep the ring: investigate every claim in ${sc.claim}'s ring in parallel` });
+  await sweepBtn.waitFor({ state: "visible", timeout: 30000 });
+  await stage.caption(`${sc.claim}'s earlier investigation. The adjuster now sweeps its whole ring: one parent workflow, one child workflow per claim.`, 4000);
+
+  const pid0 = (await workerStatus()).pid;
+  const armed = await api("POST", `${ORCH}/chaos/kill`, { duringStep: "investigate", delaySeconds: 8 });
+  state.armedPid = pid0;
+  await sweepBtn.click();
+  await page.waitForURL(/\/sweeps\/sweep-/, { timeout: 30000 });
+  const wf = state.wf = decodeURIComponent(new URL(page.url()).pathname.split("/").pop());
+  log("sweep", wf, "kill armed", JSON.stringify(armed));
+  check("live sweep page (no SIMULATED banner, no mock=1)", !page.url().includes("mock=1") && (await page.getByTestId("mock-banner").count()) === 0, page.url().replace(UI, ""));
+  const members = (await until("ring resolved", async () => (await sweepRead(wf)).parent.members, 120000)) ?? [];
+  await stage.caption(`Identity resolution reveals a ${members.length}-claim ring. ${members.length} investigator crews start in parallel; a real crash is armed 8 s into the first investigation.`);
+  await until("first investigation started", async () => (await sweepRead(wf)).children.some((c) => c.currentStep === "investigate"), 240000);
+  await stage.caption(`${members.length} child workflows are investigating inside Nasiko at once...`);
+  await waitWorkerDown();
+  state.armedPid = null;
+  const atKill = await sweepRead(wf);
+  const doneAtKill = atKill.children.filter((c) => c.status === "done").length;
+  await stage.caption(`Worker killed mid-fan-out: ${doneAtKill} of ${members.length} investigations finished, ${members.length - doneAtKill} in flight. Diagrid still holds the parent and every child.`, 5000);
+  await stage.shot("1-crash");
+  const w1 = await restartAfterCrash(sc, pid0);
+  const tUp = Date.now();
+  await stage.caption("Worker restarted with the same command. Diagrid hands back every unfinished child; finished steps replay from history.");
+  const kids = await until("every child recorded its recommendation", async () => {
+    const s = await sweepRead(wf);
+    return s.children.length === members.length && s.children.every((c) => c.status === "done") ? s.children : null;
+  }, 600000, 2000);
+  const tKidsDone = Date.now();
+  const hits = kids.reduce((n, c) => n + c.ledgerHits, 0);
+  await stage.caption(`All ${members.length} investigations finished. ${hits} agent result${hits === 1 ? " was" : "s were"} recovered from the Relate ledger instead of being paid for again.`, 5000);
+  await until("ring adjuster gate open", async () => { const s = await sweepRead(wf); return s.parent.currentStep === "adjuster_gate" && s.referral?.status === "open"; }, 240000, 1500);
+  await stage.caption("One SIU referral for the whole ring, filed once. The parent waits for one adjuster decision.", 4000);
+  await stage.shot("2-gate");
+  const confirm = page.getByRole("button", { name: "Confirm the SIU referral and deny every ring claim" });
+  await confirm.waitFor({ state: "visible", timeout: 120000 });
+  await until("ring decision enabled", async () => confirm.isEnabled(), 120000, 500);
+  await confirm.scrollIntoViewIfNeeded();
+  await confirm.click();
+  await stage.caption("The adjuster confirms the referral: every ring claim is denied, nothing is paid.");
+
+  // ---- evidence: Diagrid (parent + children), Relate (attempts, referral, payouts), Nasiko (turns per child)
+  const st = await waitFinished(wf, 300000);
+  const kidWfs = members.map((m) => `${wf}:${m}`);
+  const [sw, refs, tl, nas, dg] = [await sweepRead(wf), await api("GET", `${GRAPH}/referrals`), await timeline(wf), await waitNasiko(wf, 1),
+    await diagridRun(wf).catch((e) => ({ error: e.message, steps: {}, events: {} }))];
+  const kidData = await Promise.all(kidWfs.map(async (k, i) => ({
+    claimId: members[i], wf: k, st: await runStatus(k).catch((e) => ({ status: e.message })), tl: await timeline(k), nas: await waitNasiko(k, 2),
+    dg: await diagridRun(k).catch((e) => ({ status: e.message, steps: {}, events: {} })),
+  })));
+  const kill = sw.chaos.find((x) => x.kind === "kill");
+  const killTs = kill?.ts ?? 0;
+  const lc = (s) => String(s ?? "").toLowerCase();
+  const doneBefore = (a) => a.status === "done" && a.endedAt && a.endedAt < killTs;
+  for (const k of kidData) {
+    const atts = k.tl.attempts;
+    k.finishedBeforeKill = atts.some((a) => a.step === "record_recommendation" && doneBefore(a));
+    k.cut = atts.filter((a) => a.startedAt < killTs && !doneBefore(a)).map((c) => {
+      const rerun = atts.find((a) => a.step === c.step && a.startedAt > killTs && a.status === "done");
+      const recovery = !rerun ? "not re-run" : !AGENT_STEPS.has(c.step) ? "re-run (no agent)" : rerun.ledgerHit ? "ledger hit" : "re-sent (no agent had the call)";
+      return { step: c.step, recovery, turns: turns(k.nas, c.step), recoveredInS: rerun ? Math.round((rerun.endedAt - rerun.startedAt) / 100) / 10 : null };
+    });
+  }
+  const finished = kidData.filter((k) => k.finishedBeforeKill), inFlight = kidData.filter((k) => !k.finishedBeforeKill);
+  const allRuns = [{ wf, atts: tl.attempts }, ...kidData.map((k) => ({ wf: k.wf, atts: k.tl.attempts }))];
+  const doneSteps = allRuns.flatMap((r) => r.atts.filter(doneBefore).map((a) => ({ wf: r.wf, step: a.step })));
+  const reRun = doneSteps.filter((d) => allRuns.find((r) => r.wf === d.wf).atts.some((a) => a.step === d.step && a.startedAt > killTs));
+  const cuts = inFlight.flatMap((k) => k.cut.map((c) => ({ claimId: k.claimId, ...c })));
+  const agentCuts = cuts.filter((c) => AGENT_STEPS.has(c.step));
+  const workerLog = path.join(OUT, `orchestrator-${sc.name}-${stamp}.log`);
+  const logText = fs.existsSync(workerLog) ? fs.readFileSync(workerLog, "utf8") : "";
+  const ref = refs.filter((r) => r.ringKey === sw.parent.ringKey);
+
+  check(`Diagrid: parent and all ${members.length} children COMPLETED`,
+    lc(dg.status) === "completed" && st.status === "COMPLETED" && kidData.length >= 2 && kidData.every((k) => lc(k.dg.status) === "completed" && k.st.status === "COMPLETED"),
+    { parent: dg.status ?? dg.error, children: Object.fromEntries(kidData.map((k) => [k.claimId, k.dg.status])) });
+  check("kill recorded mid-fan-out (during a child's investigate)", !!kill && String(kill.wf).startsWith(`${wf}:`) && JSON.stringify(kill.detail ?? "").includes("investigate"), kill);
+  check("Nasiko: exactly 1 investigator turn per child", kidData.every((k) => turns(k.nas, "investigate") === 1),
+    Object.fromEntries(kidData.map((k) => [k.claimId, turns(k.nas, "investigate")])));
+  check("Nasiko: no agent step paid twice (each child 1 intake turn, parent 1 notify turn)",
+    kidData.every((k) => turns(k.nas, "intake") === 1) && turns(nas, "notify") === 1,
+    { intake: Object.fromEntries(kidData.map((k) => [k.claimId, turns(k.nas, "intake")])), parentNotify: turns(nas, "notify") });
+  check("children that finished before the kill have no attempts after it",
+    finished.every((k) => k.tl.attempts.every((a) => a.startedAt < killTs)), { finishedBeforeKill: finished.map((k) => k.claimId) });
+  check("steps finished before the kill were not re-executed (replayed from Diagrid history)", doneSteps.length > 0 && reRun.length === 0,
+    { finishedBeforeKill: doneSteps.length, reExecuted: reRun });
+  check("in-flight agent steps recovered: ledger hit, or re-sent with still exactly 1 Nasiko turn",
+    agentCuts.length > 0 && cuts.every((c) => c.recovery !== "not re-run") && agentCuts.every((c) => c.recovery === "ledger hit" || (c.recovery.startsWith("re-sent") && c.turns === 1)), cuts);
+  check("exactly 1 referral for the ring, filed by this sweep, confirmed (duplicateAttempts >= 0)",
+    ref.length === 1 && refs.length === refsBefore.length + 1 && ref[0].wf === wf && ref[0].status === "confirmed" && ref[0].duplicateAttempts >= 0,
+    ref.map((r) => ({ ringKey: r.ringKey, wf: r.wf, status: r.status, duplicateAttempts: r.duplicateAttempts, decidedBy: r.decidedBy })));
+  check("one ring decision from the UI: adjuster_decision raised once on the parent", dg.events?.EventRaised === 1 && st.output?.decision?.approver === "adjuster.on.stage" && st.output?.decision?.approved === false,
+    { events: dg.events?.EventRaised, decision: st.output?.decision });
+  check("no payouts: ring denied, every member denied-referred", st.output?.payouts === 0 && st.output?.outcome === "denied-referred" && kidData.every((k) => !k.tl.payout) && sw.children.every((c) => c.outcome === "denied-referred"),
+    { payouts: st.output?.payouts, outcome: st.output?.outcome, memberPayouts: kidData.filter((k) => k.tl.payout).map((k) => k.tl.payout), outcomes: sw.children.map((c) => c.outcome) });
+
+  // ---- tour: the sweep view, then one recovered child's own theater (its three-witness receipt)
+  await page.goto(`${UI}/sweeps/${encodeURIComponent(wf)}?claim=${sc.claim}`, { waitUntil: "networkidle" });
+  const cost = Math.round((kidData.reduce((n, k) => n + (k.nas.totals?.costUsd ?? 0), 0) + (nas.totals?.costUsd ?? 0)) * 1000) / 1000;
+  await stage.caption(`Completed: ${members.length} claims, ${members.length} investigator turns paid once each, ${hits} ledger hit${hits === 1 ? "" : "s"}, 1 referral, 0 payouts. Total $${cost}.`, 6000);
+  await stage.shot("done");
+  const show = inFlight.find((k) => k.cut.some((c) => c.step === "investigate")) ?? kidData[0];
+  const how = show.cut.find((c) => c.step === "investigate")?.recovery;
+  await page.goto(`${UI}/runs/${encodeURIComponent(show.wf)}?claim=${show.claimId}`, { waitUntil: "networkidle" });
+  await stage.caption(`Child ${show.claimId}: ${how ? `its investigation was in flight at the crash (${how})` : "one of the ring's child workflows"}; Nasiko shows ${turns(show.nas, "investigate")} investigator turn.`, 4000);
+  await stage.showSection("three-witness receipt");
+  await sleep(3000);
+  await stage.shot("child-receipt");
+
+  const firstInv = Math.min(...kidData.flatMap((k) => byStep(k.tl.attempts, "investigate").map((a) => a.startedAt)));
+  return { st, nas, dg, tl: { ...tl, chaos: sw.chaos }, key: {
+    ringKey: sw.parent.ringKey, members, exactMatchMembersBefore: exact.unresolvedMembers, killedChild: kill?.wf, workerPids: [pid0, w1.pid],
+    crash: { killAfterFirstInvestigateS: Math.round((killTs - firstInv) / 100) / 10, workerUpAfterKillS: Math.round((tUp - killTs) / 1000), allChildrenDoneAfterKillS: Math.round((tKidsDone - killTs) / 1000),
+      finishedBeforeKill: finished.map((k) => k.claimId), stepsFinishedBeforeKill: doneSteps.length, reExecutedAfterKill: reRun.length,
+      workerLogNoAgentLines: (logText.match(/no agent ever received the call/g) ?? []).length, workerLogLedgerHitLines: (logText.match(/ledger hit, reusing/g) ?? []).length },
+    children: kidData.map((k) => ({ claimId: k.claimId, wf: k.wf, diagrid: k.dg.status, recommendation: sw.children.find((c) => c.claimId === k.claimId)?.recommendation,
+      atKill: k.finishedBeforeKill ? "finished" : k.cut.length ? k.cut.map((c) => `${c.step}: ${c.recovery}${c.recoveredInS != null ? ` in ${c.recoveredInS} s` : ""}`).join("; ") : "between steps",
+      relateAttempts: k.tl.attempts.map((a) => `${a.step}#${a.attempt} ${a.status} pid ${a.pid}${a.ledgerHit ? " ledgerHit" : ""}`),
+      nasiko: { byStep: k.nas.byStep, totals: k.nas.totals, sessionUrl: k.nas.sessionUrl }, diagridSteps: k.dg.steps })),
+    referral: ref[0] ? { ringKey: ref[0].ringKey, wf: ref[0].wf, status: ref[0].status, duplicateAttempts: ref[0].duplicateAttempts, referredClaims: ref[0].referredClaims } : null,
+    payouts: st.output?.payouts, parentNasiko: nas.byStep, totalCostUsd: cost,
+    totalTokens: kidData.reduce((n, k) => n + (k.nas.totals?.tokens ?? 0), 0) + (nas.totals?.tokens ?? 0), parentTotals: nas.totals } };
+}
+
 const SCENARIOS = [
   { name: "durable-crash-investigate", claim: "CLM-1017", mode: "durable", run: crashInvestigate, title: "Kill mid-investigation, durable: ledger hit on restart, investigation paid once" },
   { name: "naive-crash-investigate", claim: "CLM-1017", mode: "naive", run: crashInvestigate, title: "Kill mid-investigation, naive: investigation paid twice" },
@@ -276,6 +416,7 @@ const SCENARIOS = [
   { name: "rate-limit-retries", claim: "CLM-1012", mode: "durable", run: rateLimit, title: "Two injected 429s: failed attempts, retry with backoff, success" },
   { name: "crash-waiting-for-adjuster", claim: "CLM-1025", mode: "durable", run: crashWaiting, title: "Kill while waiting for the adjuster: resumes, approval lands, one payout" },
   { name: "approval-timeout-escalation", claim: "CLM-1002", mode: "durable", run: approvalTimeout, title: "No adjuster answer: durable timer escalates, nothing paid" },
+  { name: "ring-sweep-crash", claim: "CLM-1017", mode: "sweep", run: ringSweepCrash, title: "Ring sweep: worker killed mid-fan-out; every child completes, 1 investigator turn each, 1 referral, no payout" },
 ];
 
 // ---------------------------------------------------------------- runner

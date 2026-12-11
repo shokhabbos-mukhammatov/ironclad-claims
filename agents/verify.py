@@ -1,11 +1,11 @@
 """End-to-end checks through client.py (whatever IRONCLAD_AGENTS_MODE says).
 
-    uv run python verify.py roles   # intake -> investigator -> communicator on CLM-1017, with idemKeys
-    uv run python verify.py kill    # start investigator in a child process, kill it after 3 s,
-                                    # show the agent still finished and wrote the ledger
-    uv run python verify.py offline # no LLM: title format + tool routing (gateway / refusal / fallback)
-    uv run python verify.py mcp     # one intake call (~$0.02): tools via Nasiko's MCP gateway, spans in Nasiko
-    uv run python verify.py parallel [5]  # 5 concurrent intake calls (~$0.10): all must reach Nasiko
+uv run python verify.py roles   # intake -> investigator -> communicator on CLM-1017, with idemKeys
+uv run python verify.py kill    # start investigator in a child process, kill it after 3 s,
+                                # show the agent still finished and wrote the ledger
+uv run python verify.py offline # no LLM: title format + tool routing (gateway / refusal / fallback)
+uv run python verify.py mcp     # one intake call (~$0.02): tools via Nasiko's MCP gateway, spans in Nasiko
+uv run python verify.py parallel [5]  # 5 concurrent intake calls (~$0.10): all must reach Nasiko
 """
 
 import json
@@ -14,9 +14,8 @@ import subprocess
 import sys
 import time
 
-import httpx
-
 import client
+import httpx
 
 GRAPH = os.getenv("IRONCLAD_GRAPH_URL_HOST", "http://127.0.0.1:7400")
 CLAIM = "CLM-1017"
@@ -43,9 +42,13 @@ def roles() -> None:
     out = {}
     for role, step in (("intake", "intake"), ("investigator", "investigate"), ("communicator", "notify")):
         if role == "investigator":
-            payloads[role] = {"intake": {"summary": out["intake"]["result"]["summary"],
-                                         "redFlags": out["intake"]["result"]["redFlags"]},
-                              "evidenceIds": out["intake"]["result"]["evidenceIds"]}
+            payloads[role] = {
+                "intake": {
+                    "summary": out["intake"]["result"]["summary"],
+                    "redFlags": out["intake"]["result"]["redFlags"],
+                },
+                "evidenceIds": out["intake"]["result"]["evidenceIds"],
+            }
         if role == "communicator":
             inv = out["investigator"]["result"]
             payloads[role] = {"decision": inv["recommendation"], "rationale": inv["rationale"], "amount": 48500}
@@ -54,9 +57,16 @@ def roles() -> None:
         res = client.run_agent(role, wf=wf, claim_id=CLAIM, payload=payloads[role], idem_key=key)
         out[role] = res
         led = ledger(key)
-        print(f"{role:13s} {time.time() - t0:6.1f}s  tokensIn={res['tokensIn']} tokensOut={res['tokensOut']} "
-              f"llmCalls={res['llmCalls']} ledger={led and led['status']} trace={res['traceId']} session={res['sessionId']}")
-    print("intake red flags:", len(out["intake"]["result"]["redFlags"]), "evidence:", len(out["intake"]["result"]["evidenceIds"]))
+        print(
+            f"{role:13s} {time.time() - t0:6.1f}s  tokensIn={res['tokensIn']} tokensOut={res['tokensOut']} "
+            f"llmCalls={res['llmCalls']} ledger={led and led['status']} trace={res['traceId']} session={res['sessionId']}"
+        )
+    print(
+        "intake red flags:",
+        len(out["intake"]["result"]["redFlags"]),
+        "evidence:",
+        len(out["intake"]["result"]["evidenceIds"]),
+    )
     inv = out["investigator"]["result"]
     print("investigator:", inv["recommendation"], inv["confidence"], "ring:", inv["ringMembers"])
     print("letter:", out["communicator"]["result"]["letter"][:300].replace("\n", " "), "...")
@@ -90,8 +100,10 @@ def kill() -> None:
         led = ledger(key)
         if led and led.get("status") == "done":
             res = json.loads(led["resultJson"])
-            print(f"ledger {key}: done at {time.time() - t0:.1f}s after the call started -> "
-                  f"{res['recommendation']} conf={res['confidence']} evidence={len(res['evidenceIds'])}")
+            print(
+                f"ledger {key}: done at {time.time() - t0:.1f}s after the call started -> "
+                f"{res['recommendation']} conf={res['confidence']} evidence={len(res['evidenceIds'])}"
+            )
             print("session turns:", json.dumps(nasiko_turns(client.session_id_for(wf)), default=str)[:2000])
             return
         time.sleep(2)
@@ -110,7 +122,9 @@ def tool_spans(trace_id: str) -> list[str]:
         # The gateway records each call as two spans (route + protocol layer); the protocol one has an
         # `mcp.backend <server>` child when the call was forwarded, none when policy refused it.
         if span.get("operation") == "execute_tool":
-            backend = ", ".join(k["name"] for k in kids if k.get("name", "").startswith("mcp.backend")) or "(no backend call)"
+            backend = (
+                ", ".join(k["name"] for k in kids if k.get("name", "").startswith("mcp.backend")) or "(no backend call)"
+            )
             found.append(f"{span['name']} -> {backend} [{span.get('status_code')}, {span.get('latency_ms')} ms]")
         for child in kids:
             walk(child)
@@ -132,7 +146,9 @@ def mcp(role: str = "intake", claim: str = "CLM-1003") -> None:
     time.sleep(8)  # spans reach Tempo through the collector's batch
     for line in tool_spans(res["traceId"]):
         print("  nasiko span:", line)
-    assert res["tools"]["via"] == "nasiko-mcp" and res["tools"]["mcp"] > 0 and not res["tools"]["fallback"], res["tools"]
+    assert res["tools"]["via"] == "nasiko-mcp" and res["tools"]["mcp"] > 0 and not res["tools"]["fallback"], res[
+        "tools"
+    ]
 
 
 def parallel(n: str = "5") -> None:

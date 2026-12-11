@@ -56,6 +56,7 @@ def _ok(r, what: str):
 
 # ---------------------------------------------------------------- MCP server
 
+
 def find_connector() -> dict | None:
     data = _ok(client.nasiko_request("GET", "/api/mcp/connectors", timeout=30), "list connectors")["data"]
     rows = data.get("created_by_you", []) if isinstance(data, dict) else data
@@ -63,8 +64,9 @@ def find_connector() -> dict | None:
 
 
 def mcp_status(cid: str) -> dict:
-    return _ok(client.nasiko_request("GET", f"/api/mcp/connectors/{cid}/build-status", timeout=30),
-               "build status")["data"]
+    return _ok(client.nasiko_request("GET", f"/api/mcp/connectors/{cid}/build-status", timeout=30), "build status")[
+        "data"
+    ]
 
 
 def deploy_mcp(rebuild: bool = False, timeout_s: float = 900) -> str:
@@ -74,17 +76,32 @@ def deploy_mcp(rebuild: bool = False, timeout_s: float = 900) -> str:
         print(f"MCP server {MCP_NAME}: running, connector_id={row['connector_id']}")
         return row["connector_id"]
     if row:  # names are unique per owner, so a rebuild replaces the connector (and its id)
-        _ok(client.nasiko_request("DELETE", f"/api/mcp/connectors/{row['connector_id']}", timeout=60), "delete connector")
-    source = _zip({"Dockerfile": client.HERE / "mcp_relate" / "Dockerfile",
-                   "server.py": client.HERE / "mcp_relate" / "server.py",
-                   "relate_tools.py": client.HERE / "src" / "relate_tools.py"})
+        _ok(
+            client.nasiko_request("DELETE", f"/api/mcp/connectors/{row['connector_id']}", timeout=60),
+            "delete connector",
+        )
+    source = _zip(
+        {
+            "Dockerfile": client.HERE / "mcp_relate" / "Dockerfile",
+            "server.py": client.HERE / "mcp_relate" / "server.py",
+            "relate_tools.py": client.HERE / "src" / "relate_tools.py",
+        }
+    )
     now = int(time.time())
-    data = _ok(client.nasiko_request(
-        "POST", "/api/mcp/connectors/upload", timeout=120,
-        files={"source": (f"{MCP_NAME}.zip", source, "application/zip")},
-        data={"name": MCP_NAME, "version_tag": f"1.{now // 86400 % 100000}.{now % 86400}",
-              "env": json.dumps({"IRONCLAD_GRAPH_URL": GRAPH_URL_IN_DOCKER})},
-    ), "upload MCP server")["data"]
+    data = _ok(
+        client.nasiko_request(
+            "POST",
+            "/api/mcp/connectors/upload",
+            timeout=120,
+            files={"source": (f"{MCP_NAME}.zip", source, "application/zip")},
+            data={
+                "name": MCP_NAME,
+                "version_tag": f"1.{now // 86400 % 100000}.{now % 86400}",
+                "env": json.dumps({"IRONCLAD_GRAPH_URL": GRAPH_URL_IN_DOCKER}),
+            },
+        ),
+        "upload MCP server",
+    )["data"]
     cid = data["connector_id"]
     print(f"uploaded MCP server {MCP_NAME}: connector_id={cid} build_id={data['build_id']}")
     t0, last = time.time(), None
@@ -105,16 +122,23 @@ def apply_policy(ids: dict, cid: str) -> None:
     """Per-agent MCP access in Nasiko: enable the connector for each role's agent, then allow that
     role's tools and block the rest (block > ask > allow, so explicit allows are safe beside blocks)."""
     for role, aid in ids.items():
-        _ok(client.nasiko_request("PUT", f"/api/mcp/agents/{aid}/connectors/{cid}", json={"enabled": True},
-                                  timeout=30), f"enable {MCP_NAME} for {role}")
-        rules = [{"connector_id": cid, "tool_pattern": t, "stance": "allow" if t in POLICY[role] else "block"}
-                 for t in RELATE_TOOLS]
-        _ok(client.nasiko_request("PUT", f"/api/mcp/agents/{aid}/tools", json={"rules": rules}, timeout=30),
-            f"tool rules for {role}")
+        _ok(
+            client.nasiko_request("PUT", f"/api/mcp/agents/{aid}/connectors/{cid}", json={"enabled": True}, timeout=30),
+            f"enable {MCP_NAME} for {role}",
+        )
+        rules = [
+            {"connector_id": cid, "tool_pattern": t, "stance": "allow" if t in POLICY[role] else "block"}
+            for t in RELATE_TOOLS
+        ]
+        _ok(
+            client.nasiko_request("PUT", f"/api/mcp/agents/{aid}/tools", json={"rules": rules}, timeout=30),
+            f"tool rules for {role}",
+        )
         print(f"  policy {role}: allow {sorted(POLICY[role])}, block {sorted(set(RELATE_TOOLS) - POLICY[role])}")
 
 
 # ---------------------------------------------------------------- agents
+
 
 def upload(role: str, source: bytes, version: str, connector_id: str) -> dict:
     env = {
@@ -124,10 +148,17 @@ def upload(role: str, source: bytes, version: str, connector_id: str) -> dict:
         "OTEL_SERVICE_NAME": f"ironclad-{role}",
     }
     r = client.nasiko_request(
-        "POST", "/api/agents/upload", timeout=120,
+        "POST",
+        "/api/agents/upload",
+        timeout=120,
         files={"source": (f"ironclad-{role}.zip", source, "application/zip")},
-        data={"name": f"ironclad-{role}", "version_tag": version, "inbound_format": "anthropic",
-              "parking_policy": "resident", "env": json.dumps(env)},
+        data={
+            "name": f"ironclad-{role}",
+            "version_tag": version,
+            "inbound_format": "anthropic",
+            "parking_policy": "resident",
+            "env": json.dumps(env),
+        },
     )
     return _ok(r, f"upload {role}")["data"]
 
@@ -138,7 +169,9 @@ def wait_ready(role: str, aid: str, version: str, timeout_s: float = 900) -> Non
     t0 = time.time()
     last = None
     while time.time() - t0 < timeout_s:
-        row = next((a for a in client.nasiko_request("GET", "/api/agents", timeout=30).json() if a.get("id") == aid), {})
+        row = next(
+            (a for a in client.nasiko_request("GET", "/api/agents", timeout=30).json() if a.get("id") == aid), {}
+        )
         status = row.get("status")
         if status == "running" and row.get("version") == version:
             r = client.nasiko_request("GET", f"/api/agents/{aid}/.well-known/agent-card.json", timeout=30)

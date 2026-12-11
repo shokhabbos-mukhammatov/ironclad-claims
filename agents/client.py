@@ -42,8 +42,10 @@ _agent_ids: dict[str, str] = {}
 # hanging; the read timeout is per call (an investigation takes minutes). No keep-alive: a fresh
 # connection per call costs ~20 ms locally and never sends a turn on a connection the server closed.
 CONNECT_TIMEOUT_S = 5.0
-_http = httpx.Client(timeout=httpx.Timeout(10.0, connect=CONNECT_TIMEOUT_S, pool=10.0),
-                     limits=httpx.Limits(max_connections=64, max_keepalive_connections=0))
+_http = httpx.Client(
+    timeout=httpx.Timeout(10.0, connect=CONNECT_TIMEOUT_S, pool=10.0),
+    limits=httpx.Limits(max_connections=64, max_keepalive_connections=0),
+)
 
 
 class AgentError(RuntimeError):
@@ -141,16 +143,26 @@ def nasiko_turn_seen(wf: str, idem_key: str) -> bool | None:
     return any(marker in (t.get("title") or "").split("\n", 1)[0].split() for t in r.json().get("turns") or [])
 
 
-def turn_title(role: str, claim_id: str, wf: str, idem_key: str | None, step: str | None = None,
-               attempt: int | None = None) -> str:
+def turn_title(
+    role: str, claim_id: str, wf: str, idem_key: str | None, step: str | None = None, attempt: int | None = None
+) -> str:
     """First line of the message = the Nasiko turn title. graph/app.py parses it with
     its `[role] ... idemKey=<key>` regex, so step/attempt go before `wf=` and idemKey stays last."""
     where = "".join(f" {k}={v}" for k, v in (("step", step), ("attempt", attempt)) if v is not None)
     return f"[{role}] claim {claim_id}{where} wf={wf} idemKey={idem_key}"
 
 
-def run_agent(role: str, *, wf: str, claim_id: str, payload: dict, idem_key: str | None,
-              timeout_s: float = 300, step: str | None = None, attempt: int | None = None) -> dict:
+def run_agent(
+    role: str,
+    *,
+    wf: str,
+    claim_id: str,
+    payload: dict,
+    idem_key: str | None,
+    timeout_s: float = 300,
+    step: str | None = None,
+    attempt: int | None = None,
+) -> dict:
     """step/attempt (optional): the Diagrid step and the Relate attempt number, shown in the Nasiko
     turn title and on the agent's span. Without them the message is exactly as before."""
     if role not in ROLES:
@@ -171,7 +183,10 @@ def run_agent(role: str, *, wf: str, claim_id: str, payload: dict, idem_key: str
                 "messageId": uuid.uuid4().hex,
                 "contextId": session_id,
                 "parts": [
-                    {"kind": "text", "text": f"{turn_title(role, claim_id, wf, idem_key, step, attempt)}\n{json.dumps(req)}"},
+                    {
+                        "kind": "text",
+                        "text": f"{turn_title(role, claim_id, wf, idem_key, step, attempt)}\n{json.dumps(req)}",
+                    },
                     {"kind": "data", "data": req},
                 ],
             },
@@ -233,6 +248,11 @@ if __name__ == "__main__":  # quick manual call: python client.py <role> <claimI
     import sys
 
     role_arg, claim_arg = sys.argv[1], sys.argv[2]
-    out = run_agent(role_arg, wf=os.getenv("WF", "manual-test"), claim_id=claim_arg, payload={},
-                    idem_key=sys.argv[3] if len(sys.argv) > 3 else None)
+    out = run_agent(
+        role_arg,
+        wf=os.getenv("WF", "manual-test"),
+        claim_id=claim_arg,
+        payload={},
+        idem_key=sys.argv[3] if len(sys.argv) > 3 else None,
+    )
     print(json.dumps(out, indent=2))

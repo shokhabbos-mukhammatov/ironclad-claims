@@ -4,6 +4,7 @@ This is the only process the demo kills. Every activity writes what it learned t
 service (the sole Relate writer) before it returns, and agent work is keyed in a Relate ledger,
 so a restart loses nothing and never pays for the same LLM work twice ("effectively-once").
 """
+
 import json
 import os
 import sys
@@ -29,8 +30,19 @@ LEDGER_WAIT_S = float(os.getenv("IRONCLAD_LEDGER_WAIT_S", "150"))
 SWEEP_PARALLEL = max(1, int(os.getenv("IRONCLAD_SWEEP_PARALLEL", "5")))
 PID = os.getpid()
 OWNER = f"pid:{PID}"
-STEPS = ["ingest_claim", "intake", "detect_ring", "investigate", "adjuster_gate", "settle", "notify",
-         "resolve_ring", "record_recommendation", "refer_ring", "settle_ring"]
+STEPS = [
+    "ingest_claim",
+    "intake",
+    "detect_ring",
+    "investigate",
+    "adjuster_gate",
+    "settle",
+    "notify",
+    "resolve_ring",
+    "record_recommendation",
+    "refer_ring",
+    "settle_ring",
+]
 
 RETRY = wf.RetryPolicy(
     first_retry_interval=timedelta(seconds=2),
@@ -69,8 +81,9 @@ def graph(method: str, path: str, body: dict | None = None, ok404: bool = False)
 
 if AGENTS_MODE in ("local", "nasiko"):
     sys.path.insert(0, os.getenv("IRONCLAD_AGENTS_DIR", os.path.join(os.path.dirname(__file__), "..", "agents")))
-    from client import run_agent  # noqa: E402  (agents/client.py, written by the agents workstream)
     from client import nasiko_turn_seen as _nasiko_turn_seen  # noqa: E402
+    from client import run_agent  # noqa: E402  (agents/client.py, written by the agents workstream)
+
     # Only Nasiko-hosted agents leave a turn record we can ask about; local agents don't.
     nasiko_turn_seen = _nasiko_turn_seen if AGENTS_MODE == "nasiko" else None
 else:
@@ -83,8 +96,13 @@ else:
         time.sleep(delay)
         result = {
             "intake": {"summary": "stub intake", "redFlags": [], "evidenceIds": []},
-            "investigator": {"recommendation": "deny_refer" if payload.get("ringScore", 0) >= 0.3 else "approve",
-                             "confidence": 0.8, "rationale": "stub rationale", "evidenceIds": [], "ringMembers": []},
+            "investigator": {
+                "recommendation": "deny_refer" if payload.get("ringScore", 0) >= 0.3 else "approve",
+                "confidence": 0.8,
+                "rationale": "stub rationale",
+                "evidenceIds": [],
+                "ringMembers": [],
+            },
             "communicator": {"letter": "stub letter"},
         }[role]
         if idem_key:
@@ -124,10 +142,20 @@ def agent_step(inp: dict, step: str, role: str, payload: dict) -> tuple[dict, di
         if chaos["rate_limit"] > 0:
             chaos["rate_limit"] -= 1
             raise RuntimeError("429 Too Many Requests (injected by chaos menu)")
-    out = run_agent(role, wf=inp["wf"], claim_id=inp["claimId"], payload=payload,
-                    idem_key=key if inp["mode"] == "durable" else None, step=step, attempt=inp.get("attempt"))
-    return out["result"], {"tokensIn": out.get("tokensIn", 0), "tokensOut": out.get("tokensOut", 0),
-                           "note": out.get("nasikoUrl") or ""}
+    out = run_agent(
+        role,
+        wf=inp["wf"],
+        claim_id=inp["claimId"],
+        payload=payload,
+        idem_key=key if inp["mode"] == "durable" else None,
+        step=step,
+        attempt=inp.get("attempt"),
+    )
+    return out["result"], {
+        "tokensIn": out.get("tokensIn", 0),
+        "tokensOut": out.get("tokensOut", 0),
+        "note": out.get("nasikoUrl") or "",
+    }
 
 
 # ---------------------------------------------------------------- workflow
@@ -164,6 +192,7 @@ def die(detail: dict | None = None, wf_id: str | None = None) -> None:
 
 def tracked(step: str):
     """Record every real execution of an activity as a StepAttempt in Relate. Replays never execute."""
+
     def deco(fn):
         def activity(ctx, inp: dict):
             a = graph("POST", "/attempts/start", {"wf": inp["wf"], "step": step, "pid": PID, "mode": inp["mode"]})
@@ -172,17 +201,30 @@ def tracked(step: str):
             try:
                 out, meta = fn({**inp, "attempt": a["attempt"]})  # attempt shows in the Nasiko turn title
             except Exception as e:
-                graph("POST", f"/attempts/{a['attemptId']}/end",
-                      {"status": "failed", "tokensIn": 0, "tokensOut": 0, "ledgerHit": False, "note": str(e)[:300]})
+                graph(
+                    "POST",
+                    f"/attempts/{a['attemptId']}/end",
+                    {"status": "failed", "tokensIn": 0, "tokensOut": 0, "ledgerHit": False, "note": str(e)[:300]},
+                )
                 log(f"{step} attempt {a['attempt']} FAILED: {e}")
                 raise
-            graph("POST", f"/attempts/{a['attemptId']}/end", {
-                "status": "done", "tokensIn": meta.get("tokensIn", 0), "tokensOut": meta.get("tokensOut", 0),
-                "ledgerHit": meta.get("ledgerHit", False), "note": meta.get("note", "")})
+            graph(
+                "POST",
+                f"/attempts/{a['attemptId']}/end",
+                {
+                    "status": "done",
+                    "tokensIn": meta.get("tokensIn", 0),
+                    "tokensOut": meta.get("tokensOut", 0),
+                    "ledgerHit": meta.get("ledgerHit", False),
+                    "note": meta.get("note", ""),
+                },
+            )
             log(f"{step} attempt {a['attempt']} DONE")
             return out
+
         activity.__name__ = step
         return wfr.activity(name=step)(activity)
+
     return deco
 
 
@@ -201,15 +243,26 @@ def intake(inp):
 def detect_ring(inp):
     graph("POST", f"/claims/{inp['claimId']}/resolve", ok404=True)  # identity resolution, when available
     ring = graph("POST", f"/claims/{inp['claimId']}/ring")
-    return {"score": ring.get("score", 0), "members": ring.get("members", []),
-            "unresolvedScore": ring.get("unresolvedScore")}, {}
+    return {
+        "score": ring.get("score", 0),
+        "members": ring.get("members", []),
+        "unresolvedScore": ring.get("unresolvedScore"),
+    }, {}
 
 
 @tracked("investigate")
 def investigate(inp):
-    return agent_step(inp, "investigate", "investigator",
-                      {"intake": inp["intake"], "evidenceIds": inp["intake"].get("evidenceIds", []),
-                       "ringScore": inp["ring"]["score"], "ringMembers": inp["ring"]["members"]})
+    return agent_step(
+        inp,
+        "investigate",
+        "investigator",
+        {
+            "intake": inp["intake"],
+            "evidenceIds": inp["intake"].get("evidenceIds", []),
+            "ringScore": inp["ring"]["score"],
+            "ringMembers": inp["ring"]["members"],
+        },
+    )
 
 
 @tracked("adjuster_gate")
@@ -222,28 +275,50 @@ def settle(inp):
     d = inp["decision"]
     outcome = "approved" if d["approved"] else "denied-referred"
     rec = inp["recommendation"]
-    dec = graph("POST", "/decisions", {"claimId": inp["claimId"], "wf": inp["wf"], "outcome": outcome,
-                                       "rationale": f"{d['approver']}: {rec.get('rationale', '')}"[:2000],
-                                       "evidenceIds": rec.get("evidenceIds", [])})
+    dec = graph(
+        "POST",
+        "/decisions",
+        {
+            "claimId": inp["claimId"],
+            "wf": inp["wf"],
+            "outcome": outcome,
+            "rationale": f"{d['approver']}: {rec.get('rationale', '')}"[:2000],
+            "evidenceIds": rec.get("evidenceIds", []),
+        },
+    )
     payout = None
     if d["approved"]:
-        payout = graph("POST", "/payouts", {"claimId": inp["claimId"], "amount": inp["amount"],
-                                            "approvedBy": d["approver"], "wf": inp["wf"]})
+        payout = graph(
+            "POST",
+            "/payouts",
+            {"claimId": inp["claimId"], "amount": inp["amount"], "approvedBy": d["approver"], "wf": inp["wf"]},
+        )
         chaos_point("settle:after-payout", inp["wf"])  # demo: paid, but the step never reports done
     return {"outcome": outcome, "decisionId": dec.get("id"), "payout": payout}, {}
 
 
 @tracked("notify")
 def notify(inp):
-    return agent_step(inp, "notify", "communicator",
-                      {"decision": inp["outcome"], "rationale": inp["rationale"], "amount": inp["amount"]})
+    return agent_step(
+        inp,
+        "notify",
+        "communicator",
+        {"decision": inp["outcome"], "rationale": inp["rationale"], "amount": inp["amount"]},
+    )
 
 
 @tracked("record_recommendation")
 def record_recommendation(inp):
     rec = inp["recommendation"]
-    graph("POST", f"/runs/{inp['wf']}/recommendation", {"recommendation": rec.get("recommendation"),
-          "confidence": rec.get("confidence"), "rationale": (rec.get("rationale") or "")[:2000]})
+    graph(
+        "POST",
+        f"/runs/{inp['wf']}/recommendation",
+        {
+            "recommendation": rec.get("recommendation"),
+            "confidence": rec.get("confidence"),
+            "rationale": (rec.get("rationale") or "")[:2000],
+        },
+    )
     return {}, {}
 
 
@@ -252,8 +327,12 @@ def resolve_ring(inp):
     graph("POST", f"/claims/{inp['claimId']}/resolve", ok404=True)
     ring = graph("POST", f"/claims/{inp['claimId']}/ring")
     members = ring.get("members") or []
-    out = {"members": members, "ringKey": "ring:" + ",".join(sorted(members)), "score": ring.get("score", 0),
-           "totalAmount": ring.get("totalAmount", 0)}
+    out = {
+        "members": members,
+        "ringKey": "ring:" + ",".join(sorted(members)),
+        "score": ring.get("score", 0),
+        "totalAmount": ring.get("totalAmount", 0),
+    }
     if members:
         graph("POST", "/sweeps", {"wf": inp["wf"], "claimId": inp["claimId"], **out})
     return out, {"note": f"{len(members)}-claim ring, score {out['score']}"}
@@ -263,14 +342,33 @@ def resolve_ring(inp):
 def refer_ring(inp):
     ring, kids = inp["ring"], inp["children"]
     referred = [c["claimId"] for c in kids if c["recommendation"] == "deny_refer"]
-    summary = (f"Fraud ring of {len(kids)} claims ({', '.join(c['claimId'] for c in kids)}), combined exposure "
-               f"${ring['totalAmount']:,.0f}, ring score {ring['score']}. {len(referred)} of {len(kids)} independent "
-               f"investigations recommend deny and refer to SIU.")
-    r = graph("POST", "/referrals", {"ringKey": ring["ringKey"], "wf": inp["wf"], "claimId": inp["claimId"],
-                                     "members": ring["members"], "referredClaims": referred, "score": ring["score"],
-                                     "totalAmount": ring["totalAmount"], "summary": summary})
-    return ({"ringKey": ring["ringKey"], "created": r["created"], "summary": summary, "referredClaims": referred},
-            {"note": "referral written" if r["created"] else f"referral already existed (duplicateAttempts={r['duplicateAttempts']})"})
+    summary = (
+        f"Fraud ring of {len(kids)} claims ({', '.join(c['claimId'] for c in kids)}), combined exposure "
+        f"${ring['totalAmount']:,.0f}, ring score {ring['score']}. {len(referred)} of {len(kids)} independent "
+        f"investigations recommend deny and refer to SIU."
+    )
+    r = graph(
+        "POST",
+        "/referrals",
+        {
+            "ringKey": ring["ringKey"],
+            "wf": inp["wf"],
+            "claimId": inp["claimId"],
+            "members": ring["members"],
+            "referredClaims": referred,
+            "score": ring["score"],
+            "totalAmount": ring["totalAmount"],
+            "summary": summary,
+        },
+    )
+    return (
+        {"ringKey": ring["ringKey"], "created": r["created"], "summary": summary, "referredClaims": referred},
+        {
+            "note": "referral written"
+            if r["created"]
+            else f"referral already existed (duplicateAttempts={r['duplicateAttempts']})"
+        },
+    )
 
 
 @tracked("settle_ring")
@@ -279,12 +377,23 @@ def settle_ring(inp):
     outcome = "approved" if d["approved"] else "denied-referred"
     payouts = 0
     for c in inp["children"]:  # every write is idempotent (decision id = content hash, payout = MERGE on claimId)
-        graph("POST", "/decisions", {"claimId": c["claimId"], "wf": c["wf"], "outcome": outcome,
-                                     "rationale": f"{d['approver']} (ring sweep {inp['wf']}): {c.get('rationale') or ''}"[:2000],
-                                     "evidenceIds": c.get("evidenceIds") or []})
+        graph(
+            "POST",
+            "/decisions",
+            {
+                "claimId": c["claimId"],
+                "wf": c["wf"],
+                "outcome": outcome,
+                "rationale": f"{d['approver']} (ring sweep {inp['wf']}): {c.get('rationale') or ''}"[:2000],
+                "evidenceIds": c.get("evidenceIds") or [],
+            },
+        )
         if d["approved"]:
-            payouts += graph("POST", "/payouts", {"claimId": c["claimId"], "amount": c["amount"],
-                                                  "approvedBy": d["approver"], "wf": c["wf"]})["created"]
+            payouts += graph(
+                "POST",
+                "/payouts",
+                {"claimId": c["claimId"], "amount": c["amount"], "approvedBy": d["approver"], "wf": c["wf"]},
+            )["created"]
     status = "dismissed" if d["approved"] else "escalated" if d["approver"].startswith("timeout") else "confirmed"
     graph("POST", "/referrals/status", {"ringKey": inp["ringKey"], "status": status, "approver": d["approver"]})
     return {"outcome": outcome, "referralStatus": status, "payouts": payouts}, {}
@@ -311,9 +420,15 @@ def claim_investigation(ctx: wf.DaprWorkflowContext, inp: dict):
 
     if inp.get("sweep"):  # child of a ring sweep: the parent holds one adjuster gate for the whole ring
         yield ctx.call_activity(record_recommendation, input={**base, "recommendation": rec}, retry_policy=RETRY)
-        return {"wf": ctx.instance_id, "claimId": inp["claimId"], "amount": claim["amount"],
-                "recommendation": rec.get("recommendation"), "confidence": rec.get("confidence"),
-                "rationale": rec.get("rationale", ""), "evidenceIds": rec.get("evidenceIds", [])}
+        return {
+            "wf": ctx.instance_id,
+            "claimId": inp["claimId"],
+            "amount": claim["amount"],
+            "recommendation": rec.get("recommendation"),
+            "confidence": rec.get("confidence"),
+            "rationale": rec.get("rationale", ""),
+            "evidenceIds": rec.get("evidenceIds", []),
+        }
 
     auto_ok = rec["recommendation"] == "approve"
     if claim["amount"] >= APPROVAL_THRESHOLD or ring["score"] >= 0.3:
@@ -321,12 +436,23 @@ def claim_investigation(ctx: wf.DaprWorkflowContext, inp: dict):
     else:
         decision = {"approved": auto_ok, "approver": "auto"}
 
-    settled = yield ctx.call_activity(settle, input={**base, "decision": decision, "recommendation": rec,
-                                                     "amount": claim["amount"]}, retry_policy=RETRY)
-    yield ctx.call_activity(notify, input={**base, "outcome": settled["outcome"], "amount": claim["amount"],
-                                           "rationale": rec.get("rationale", "")}, retry_policy=RETRY)
-    return {"claimId": inp["claimId"], "recommendation": rec.get("recommendation"),
-            "decision": decision, "outcome": settled["outcome"], "payout": settled["payout"]}
+    settled = yield ctx.call_activity(
+        settle,
+        input={**base, "decision": decision, "recommendation": rec, "amount": claim["amount"]},
+        retry_policy=RETRY,
+    )
+    yield ctx.call_activity(
+        notify,
+        input={**base, "outcome": settled["outcome"], "amount": claim["amount"], "rationale": rec.get("rationale", "")},
+        retry_policy=RETRY,
+    )
+    return {
+        "claimId": inp["claimId"],
+        "recommendation": rec.get("recommendation"),
+        "decision": decision,
+        "outcome": settled["outcome"],
+        "payout": settled["payout"],
+    }
 
 
 @wfr.workflow(name="ring_sweep")
@@ -341,19 +467,38 @@ def ring_sweep(ctx: wf.DaprWorkflowContext, inp: dict):
         running = [t for t in tasks if not t.is_complete]
         if len(running) >= SWEEP_PARALLEL:  # bounded fan-out: wait for a slot
             yield wf.when_any(running)
-        tasks.append(ctx.call_child_workflow(claim_investigation, instance_id=f"{ctx.instance_id}:{m}",
-                                             input={"claimId": m, "mode": "durable", "sweep": ctx.instance_id}))
+        tasks.append(
+            ctx.call_child_workflow(
+                claim_investigation,
+                instance_id=f"{ctx.instance_id}:{m}",
+                input={"claimId": m, "mode": "durable", "sweep": ctx.instance_id},
+            )
+        )
     children = yield wf.when_all(tasks)
 
-    referral = yield ctx.call_activity(refer_ring, input={**base, "ring": ring, "children": children}, retry_policy=RETRY)
+    referral = yield ctx.call_activity(
+        refer_ring, input={**base, "ring": ring, "children": children}, retry_policy=RETRY
+    )
     decision = yield from ask_adjuster(ctx, base)
-    settled = yield ctx.call_activity(settle_ring, input={**base, "decision": decision, "children": children,
-                                                          "ringKey": ring["ringKey"]}, retry_policy=RETRY)
-    yield ctx.call_activity(notify, input={**base, "outcome": settled["outcome"], "amount": ring["totalAmount"],
-                                           "rationale": referral["summary"]}, retry_policy=RETRY)
-    return {"claimId": inp["claimId"], "ringKey": ring["ringKey"], "members": ring["members"],
-            "recommendations": {c["claimId"]: c["recommendation"] for c in children},
-            "referral": referral, "decision": decision, **settled}
+    settled = yield ctx.call_activity(
+        settle_ring,
+        input={**base, "decision": decision, "children": children, "ringKey": ring["ringKey"]},
+        retry_policy=RETRY,
+    )
+    yield ctx.call_activity(
+        notify,
+        input={**base, "outcome": settled["outcome"], "amount": ring["totalAmount"], "rationale": referral["summary"]},
+        retry_policy=RETRY,
+    )
+    return {
+        "claimId": inp["claimId"],
+        "ringKey": ring["ringKey"],
+        "members": ring["members"],
+        "recommendations": {c["claimId"]: c["recommendation"] for c in children},
+        "referral": referral,
+        "decision": decision,
+        **settled,
+    }
 
 
 # ---------------------------------------------------------------- HTTP API
@@ -418,8 +563,11 @@ def run_status(wf_id: str):
     s = client.get_workflow_state(wf_id)
     if s is None:
         raise HTTPException(404, "no such run")
-    return {"wf": wf_id, "status": s.runtime_status.name,
-            "output": json.loads(s.serialized_output) if s.serialized_output else None}
+    return {
+        "wf": wf_id,
+        "status": s.runtime_status.name,
+        "output": json.loads(s.serialized_output) if s.serialized_output else None,
+    }
 
 
 class Decision(BaseModel):

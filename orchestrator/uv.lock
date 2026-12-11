@@ -544,7 +544,7 @@ wheels = [
 [[package]]
 name = "ironclad-orchestrator"
 version = "0.1.0"
-source = { editable = "." }
+source = { virtual = "." }
 dependencies = [
     { name = "dapr" },
     { name = "dapr-ext-workflow" },

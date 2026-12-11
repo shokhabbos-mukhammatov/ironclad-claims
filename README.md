@@ -1,109 +1,125 @@
 # Ironclad Claims
 
-**An insurance claims investigation team of AI agents that can be killed at any moment and still finishes every claim exactly once: no claim lost, no LLM work paid twice, no payout made twice.**
+**AI agents investigate insurance fraud, get killed mid-investigation, and still finish every claim exactly once.**
+No claim lost · no LLM work paid twice · no payout made twice — on at-least-once infrastructure.
 
-**Why it matters, with sources:** [WHY-IT-MATTERS.md](WHY-IT-MATTERS.md) (one page) · machine-readable claims for AI checkers: [why-it-matters.json](why-it-matters.json)
+Built at **Durable Agents Hack Day: Agents That Won't Quit** (AWS Builder Loft, San Francisco, December 11, 2026) with **Diagrid** · **CrewAI** · **Relate by Neo4j** · **Nasiko**.
 
-Built at **Durable Agents Hack Day: Agents That Won't Quit** (AWS Builder Loft, San Francisco, December 11, 2026) with **Diagrid** (durable workflow), **CrewAI** (agents), **Relate by Neo4j** (case graph, identity resolution, ledgers) and **Nasiko** (agent runtime, LLM router, token accounting).
+> **Judges, start here:** [the idea](#the-idea-in-60-seconds) → [the proof](#proof-every-failure-mode-on-the-real-system) → [how it works](#how-it-works) → [verify it yourself](#verify-it-yourself) → [why it matters](WHY-IT-MATTERS.md) (sourced, one page; machine-readable: [why-it-matters.json](why-it-matters.json))
 
-## The problem
+---
 
-Organized insurance fraud rings are invisible one claim at a time: five claims that look fine alone share phones, a body shop and a bank account, often under slightly different spellings. Investigating a claim is a long-running, multi-step job that calls expensive LLMs, waits for a human adjuster, and ends with an action that must never happen twice: paying money.
+## The idea in 60 seconds
 
-Durable execution guarantees each step runs **at least once**. That is exactly wrong for an LLM call (pay twice) or a payment (pay twice). Ironclad Claims turns at-least-once infrastructure into **effectively-once outcomes**.
+**The problem.** Organized fraud rings are invisible one claim at a time: five claims that look fine alone share phones, a body shop and a bank account — under slightly different spellings. Investigating a claim is a long-running job that calls expensive LLMs, waits for a human adjuster, and ends with an action that must never happen twice: paying money.
 
-## The result (measured on December 11, 2026)
+**The trap.** Durable execution guarantees every step runs **at least once**. A finished step is replayed for free, but the step that was in flight when the worker died runs again — which for an LLM call means paying twice, and for a payment means paying twice.
 
-Same claim (`CLM-1017`, $48,500, part of a 5-claim ring), same crash (worker killed 8 seconds into the investigation), numbers from **Nasiko's own per-turn records**:
+**Our answer: effectively-once outcomes.**
 
-| Run | Mode | Investigator turns | Investigation tokens | Whole run | Outcome |
-|---|---|---|---|---|---|
-| `claim-CLM-1017-r1` | durable (Relate ledger on) | **1** | 31,778 | 39,159 tokens, $0.218 | denied, referred to SIU |
-| `claim-CLM-1017-n1` | naive (ledger off) | **2** | 43,277 | 50,198 tokens, $0.277 | denied, referred to SIU |
+| Outcome | Mechanism |
+|---|---|
+| No claim lost | Each claim is one **Diagrid** workflow; a restarted worker continues the same run from its history |
+| No LLM work paid twice | The **CrewAI** agents run as separate services inside **Nasiko** and keep working when the orchestrator dies; they save their result in a **Relate** ledger keyed by `<run>:<step>`, so the re-executed step reuses it instead of calling the model again |
+| No payout made twice | The payout is a `MERGE` on the claim id in **Relate**: a repeated settlement only increments `duplicateAttempts` |
+| The ring is found | **Relate** resolves near-duplicate identities (`SAME_AS`), then finds the multi-hop ring: exact match finds **2 claims (score 0.17)**, resolution reveals **5 claims (0.83), $97,050 exposure** |
 
-In both runs Diagrid replayed the finished steps without re-running them. Without the ledger the interrupted investigation is paid for twice; with it, the restarted worker reuses the result the agent saved while the worker was dead (`ledger hit · 0 tokens`).
+---
 
-Re-measured like for like on the current agent deploy (Relate tools through Nasiko's MCP gateway): durable `claim-CLM-1017-67a775` — **1** investigator turn, 15,845 tokens; naive `claim-CLM-1017-257297` — **2** turns, 39,737 tokens.
+## Proof: every failure mode on the real system
 
-### Every failure mode, verified on the real system
+Each row is a Playwright run of the real UI against the live stack (`e2e/scenarios.mjs`), recorded on video and asserted against **three independent records**: Relate's attempts and ledger, Nasiko's own turn accounting, and Diagrid Cloud's workflow history. Full evidence: [`e2e/RESULTS.json`](e2e/RESULTS.json).
 
-Each scenario is a Playwright run of the real UI against the live stack (`e2e/scenarios.mjs`), recorded as a captioned video and asserted against three independent records: the Relate timeline, Nasiko's turn accounting and Diagrid Cloud's workflow history. Full evidence: [`e2e/RESULTS.json`](e2e/RESULTS.json).
-
-| # | Failure | Run | Result |
+| # | What breaks | Run | Result |
 |---|---|---|---|
-| 1 | Worker killed mid-investigation (durable) | `claim-CLM-1017-67a775` | PASS 11/11 — ledger hit on restart; Nasiko **1** investigator turn; Diagrid scheduled `investigate` once |
-| 2 | Same crash without the ledger | `claim-CLM-1017-257297` | PASS 11/11 — Nasiko **2** investigator turns: paid twice |
-| 3 | Worker killed 18 ms into `settle` (after it had paid) | `claim-CLM-1019-568931` | PASS 10/10 — Diagrid re-ran settle; **1 payout**, `duplicateAttempts: 1` |
-| 4 | Two injected 429 rate limits | `claim-CLM-1012-192eac` | PASS 5/5 — Diagrid retried after 2.3 s and 4.3 s (scheduled 3, failed 2, completed 1); the 429s cost **0 tokens** |
-| 5 | Worker killed while waiting for the adjuster | `claim-CLM-1025-520f17` | PASS 9/9 — run stayed RUNNING in Diagrid; the approval landed on the new worker; 1 payout |
-| 6 | Nobody answers the approval | `claim-CLM-1002-30b75a` | PASS 8/8 — Diagrid's timer fired; escalated to a senior adjuster; **no payout** |
+| 1 | Worker killed mid-investigation | `claim-CLM-1017-67a775` | **PASS 11/11** — ledger hit on restart; Nasiko **1** investigator turn; Diagrid scheduled the step once |
+| 2 | Same crash **without** the ledger | `claim-CLM-1017-257297` | **PASS 11/11** — Nasiko **2** investigator turns: the work is paid twice |
+| 3 | Worker killed 18 ms into the payout step | `claim-CLM-1019-568931` | **PASS 10/10** — Diagrid re-ran settle; **1 payout**, duplicate absorbed |
+| 4 | Two injected 429 rate limits | `claim-CLM-1012-192eac` | **PASS 5/5** — Diagrid retried (scheduled 3, failed 2, completed 1); the failures cost **0 tokens** |
+| 5 | Worker killed while waiting for the adjuster | `claim-CLM-1025-520f17` | **PASS 9/9** — run stayed alive in Diagrid; the approval landed on the new worker |
+| 6 | Nobody answers the approval | `claim-CLM-1002-30b75a` | **PASS 8/8** — Diagrid's timer escalated to a senior adjuster; **no payout** |
+| 7 | **Whole ring in parallel**, worker killed mid-fan-out | `sweep-CLM-1017-786204` | **PASS 11/11** — 5 Diagrid child workflows; 10 finished steps not re-run; 5 in-flight steps recovered from the ledger; Nasiko **1** investigator turn per claim; **1** referral, 0 payouts; $0.81 |
 
-Two approaches failed along the way and are recorded under `failedApproaches` in the results file (a kill that landed after a 54 ms step had finished; an assumption about a Diagrid status flag that turned out false).
+Also verified live: a deterministic crash *after* the payout is written but before Diagrid records the step (`claim-CLM-1015-kap1`) — one payout, `duplicateAttempts: 1`. Two approaches that failed along the way are recorded under `failedApproaches` in the results file.
 
-### The whole ring, in parallel, through a crash
+**Headline comparison** (same claim, same crash, Nasiko's numbers): **1 investigator turn with the ledger vs 2 without** — 15,845 vs 39,737 investigation tokens.
 
-`ring_sweep` (Diagrid **child workflows**) investigates every claim of a detected ring at once — instance ids `<sweep>:<claimId>` — then fans in to **one** SIU referral (`MERGE` on the ring key), one adjuster decision and one settlement pass. In `sweep-CLM-1017-live2` the worker was killed while four of five child investigations were in flight: the child that had already finished was not re-run, the four were recovered from the ledger, Nasiko shows **exactly one investigator turn per child**, and the second referral write was absorbed (`duplicateAttempts: 1`).
+---
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  UI["Recovery Theater (Next.js)"] -- SSE --> GS
+  UI["Recovery Theater UI"] -- live events --> GS
   UI -- approve / chaos --> ORC
-  ORC["Orchestrator (killable)\nDiagrid workflow worker"] <--> DG[("Diagrid Cloud")]
-  ORC -- "A2A call, idempotency key wf:step" --> NS["Nasiko"]
-  NS --> AG["CrewAI agents\nintake / investigator crew / communicator"]
+  ORC["Orchestrator (the only process we kill)\nDiagrid workflow worker"] <--> DG[("Diagrid Cloud\nworkflow history")]
+  ORC -- "agent call, key run:step" --> NS["Nasiko"]
+  NS --> AG["CrewAI agents\nintake · investigator crew · communicator"]
   AG -- "LLM calls via Nasiko router" --> LLM["Claude"]
-  AG -- "tools + save result to ledger" --> GS
+  AG -- "Relate tools via Nasiko MCP gateway\nsave result to ledger" --> GS
   ORC -- "ledger, ring, payout" --> GS["Graph service (never killed)\nsole Relate writer"]
   GS --> RL[("Relate store")]
 ```
 
-| Sponsor | Role |
+**One claim:** `ingest_claim → intake → detect_ring → investigate → adjuster_gate → (wait for adjuster or timeout) → settle → notify`
+
+**One ring:** `ring_sweep` fans out a `claim_investigation` child workflow per ring member, fans in to **one** SIU referral (`MERGE` on the ring key), one adjuster decision and one settlement pass.
+
+| Sponsor | What it does here | Where |
+|---|---|---|
+| **Diagrid** | Durable workflow per claim; retry policy; human approval via `wait_for_external_event` raced against an escalation timer; child-workflow fan-out for rings; resume after any crash | `orchestrator/main.py` |
+| **CrewAI** | Intake analyst; a two-agent investigator crew (Graph Analyst + Fraud Investigator) that queries Relate through tools; claims communicator | `agents/src/ironclad.py` |
+| **Relate by Neo4j** | Case graph; identity resolution (`SAME_AS`); multi-hop ring detection; decision provenance; precedent full-text search; the step ledger and payout ledger | `graph/app.py` |
+| **Nasiko** | Runs the agents; LLM router attributes tokens and cost to every turn; Relate tools run through its **MCP gateway** with **per-agent policy** (intake and communicator may only read a claim) | `agents/`, `agents/mcp_relate/` |
+
+**Repeated external actions are safe by construction:** LLM work is keyed in the ledger (first completion wins); payouts and referrals are `MERGE`s on unique keys; every graph write is idempotent; workflow ids are caller-chosen, so re-sending a request attaches to the existing run.
+
+---
+
+## Verify it yourself
+
+Every run page in the UI has a **Verify it yourself** panel. For any run id above:
+
+- **Diagrid** — `https://catalyst.diagrid.io/workflows/ironclad-orchestrator/<run>?project=default`: each step scheduled once, completed once.
+- **Nasiko** — session `ironclad-<run>`: one investigator turn per claim, with tokens and cost.
+- **Relate** — `GET /runs/<run>/timeline` on the graph service: the killed attempt, the ledger hit, exactly one payout.
+
+---
+
+## Repository structure
+
+| Path | What it is |
 |---|---|
-| **Diagrid** | One durable workflow per claim (`orchestrator/main.py`, `claim_investigation`): steps, retry policy, adjuster approval via `wait_for_external_event` raced against an escalation timer, resume after a crash; `ring_sweep` fans out child workflows per ring member and fans in to one referral |
-| **CrewAI** | Intake analyst, a two-agent investigator crew (Graph Analyst + Fraud Investigator) whose tools query Relate, and a claims communicator (`agents/src/ironclad.py`) |
-| **Relate by Neo4j** | Case graph; identity resolution (`SAME_AS` edges between near-duplicate phones, IBANs, shops, addresses and people); multi-hop ring detection; decision provenance; precedent full-text search; the step ledger and payout ledger that make outcomes happen once (`graph/app.py`) |
-| **Nasiko** | Runs the agents as A2A services; every Claude call goes through its LLM router, which attributes tokens and cost to each turn; the agents' Relate tools run through Nasiko's **MCP gateway** (connector `ironclad-relate`, every tool call traced) with **per-agent policy** — the intake and communicator agents may only read a claim, the investigator gets the ring and graph tools; one Nasiko session per workflow run |
+| `orchestrator/` | Diagrid workflow worker (`main.py`): claim and ring workflows, approval gate, chaos endpoints (kill now, kill during a step, kill right after the payout, inject 429s) |
+| `graph/` | Graph service (`app.py`), the only Relate writer: case graph, identity resolution, rings, ledgers, referrals, live event stream; `seed/claims.json` is fictional sample data; `selfcheck.py` tests it |
+| `agents/` | CrewAI agents deployed into Nasiko (`src/`), the Relate MCP server (`mcp_relate/`), the client the orchestrator calls (`client.py`), deploy and verify scripts |
+| `web/` | Recovery Theater (Next.js): claims desk, run timeline with crash and replay markers, case graph, three-witness receipt, cost ledger, ring-sweep view, Ctrl+K palette |
+| `e2e/` | Playwright scenario suite and demo recorder; `RESULTS.json` holds every verified run |
+| `ops/` | Start, stop and preflight scripts for the whole stack |
+| `demo-reset.ps1` | Re-hides the ring for a live demo while keeping all evidence runs |
 
-### The steps, and the one Diagrid recovers
-
-`ingest_claim → intake → detect_ring → investigate → adjuster_gate → (wait for adjuster) → settle → notify`
-
-The demo kills the worker during **`investigate`** (the ~30-second CrewAI crew). On restart, Diagrid replays `ingest_claim`, `intake` and `detect_ring` from workflow history (they do not execute again) and re-executes `investigate`. Before calling the agent, the re-executed step claims the key `<wf>:investigate` in the Relate ledger: the agent, which kept running inside Nasiko while the worker was dead, has already saved its result there, so the step returns it without another LLM call. The adjuster wait also survives a kill (verified separately: a workflow killed while parked on `wait_for_external_event` resumed, accepted the approval and completed; with no answer, the timer branch escalates).
-
-### Repeated external actions
-
-- **LLM work:** keyed by `<wf>:<step>` in the Relate ledger; the agent writes its result before replying, and the first completion wins.
-- **Payout:** `MERGE (p:Payout {claimId})` behind a uniqueness constraint; a repeated settlement increments `duplicateAttempts` instead of paying again.
-- **Graph writes:** every write is a `MERGE` on a constrained key, so any activity can safely run twice.
-- **Workflow start:** the instance id is chosen by the caller (`claim-<id>-<runId>`); re-sending the same request attaches to the existing run.
+---
 
 ## Run it
 
-Prerequisites: Windows 11 or macOS/Linux, Python 3.13 with `uv`, Node 20+, Docker Desktop, a Diagrid account and the Diagrid CLI (`npm install -g @diagrid/cli`, then `diagrid login`), an Anthropic API key, and a local Nasiko stack ([Nasiko-Labs/nasiko](https://github.com/Nasiko-Labs/nasiko), `docker compose up -d`) with `DEFAULT_PROVIDER=anthropic`, `DEFAULT_MODEL=claude-opus-5-5` and `PLATFORM_ANTHROPIC_API_KEY` set in its `.env`.
+Prerequisites: Python 3.13 with `uv`, Node 20+, Docker Desktop, a Diagrid account with the Diagrid CLI (`diagrid login`), an Anthropic API key, and a local [Nasiko](https://github.com/Nasiko-Labs/nasiko) stack (`docker compose up -d`) configured with `DEFAULT_PROVIDER=anthropic` and your key.
 
-1. **Graph service:** `cd graph`, then `uv run uvicorn app:app --host 127.0.0.1 --port 7400`. Seed the sample data with `POST http://127.0.0.1:7400/admin/seed?reset=true&resolve=false` (identities are then resolved live during the run).
-2. **Agents into Nasiko:** `cd agents`, then `uv run python deploy.py` (uploads the CrewAI A2A image three times; ids land in `deployed_agents.json`).
-3. **Orchestrator on Diagrid:** `cd orchestrator`, then `uv run diagrid dev run -f dev.yaml --project default --approve` (on Windows use `run.ps1`, which puts the real `diagrid.exe` on PATH and sets `HOME`).
-4. **UI:** `cd web`, then `npm install` and `npm run dev`, and open http://localhost:3000.
+1. **Graph service:** `cd graph && uv run uvicorn app:app --host 127.0.0.1 --port 7400`, then `POST /admin/seed?reset=true&resolve=false`.
+2. **Agents into Nasiko:** `cd agents && uv run python deploy.py`.
+3. **Orchestrator on Diagrid:** `cd orchestrator && uv run diagrid dev run -f dev.yaml --project default --approve` (Windows: `run.ps1`).
+4. **UI:** `cd web && npm install && npm run dev` → http://localhost:3000.
 
-### Interrupt and recover
+**Interrupt and recover:** open claim `CLM-1017`, click **Kill during investigation**, then **Investigate (durable)**. The worker dies mid-investigation; the screen shows *worker DOWN — workflow RUNNING*. Restart the orchestrator with the same command — nothing is re-sent; Diagrid hands the same run to the new worker, the investigation is recovered from the ledger, and the adjuster card appears. The same run id identifies the run in the UI, Diagrid, Nasiko and Relate.
 
-1. In the UI, open claim `CLM-1017`, choose **Kill during investigation**, then **Investigate (durable)**. Or by API: `POST :8002/chaos/kill {"duringStep":"investigate","delaySeconds":8}` then `POST :8002/claims/CLM-1017/investigate {"mode":"durable","runId":"demo1"}`.
-2. The worker dies 8 seconds into the investigation. The UI keeps running and shows "worker DOWN — workflow RUNNING".
-3. Restart the worker with the same command as step 3 above. Nothing else is sent: Diagrid hands the same instance (`claim-CLM-1017-demo1`) back to the new worker.
-4. The same run is identified before and after by its workflow instance id: in the UI (`/runs/claim-CLM-1017-demo1`), in the Diagrid console (`https://catalyst.diagrid.io/workflows/ironclad-orchestrator/claim-CLM-1017-demo1?project=default`), in Nasiko (session `ironclad-claim-CLM-1017-demo1`), and in Relate (`GET :7400/runs/claim-CLM-1017-demo1/timeline`).
-5. Approve or deny in the adjuster card; the run completes.
-
-Evidence to look for: Relate shows `investigate` attempt 1 under the dead pid and attempt 2 with `ledgerHit=true`; Nasiko shows one investigator turn; Diagrid's history shows each step scheduled and completed once.
+---
 
 ## Honest limits
 
-- If the agent dies together with the worker, the investigation runs again and its tokens are spent twice; the payout still happens once.
-- The graph service is the single Relate writer and is not killed in the demo; in production this role would be a replicated database.
-- Sample data (claims, people, companies, phones, bank accounts) is entirely fictional. The payment API is **simulated**: a payout is a record in the graph.
+- If the agent dies together with the worker, its investigation runs again and those tokens are spent twice; the payout still happens once.
+- The graph service is the single Relate writer and is not killed in the demo; in production that role would be a replicated database.
+- Measurements are single runs per scenario, not a benchmark.
+- All claims, people, phones, addresses and bank accounts are **fictional**. The payment API is **simulated**: a payout is a record in the graph.
 
 ## Credits
 
-All code in this repository was written during the hackathon. Patterns came from Diagrid's [catalyst-quickstarts](https://github.com/diagridio/catalyst-quickstarts) (crash test with caller-chosen instance ids) and Nasiko's CrewAI A2A agent template ([Nasiko-Labs/nasiko](https://github.com/Nasiko-Labs/nasiko), Apache-2.0). Built with Dapr workflows (Diagrid), CrewAI, Relate by Neo4j (`relate-db`), Nasiko, FastAPI, Next.js, Tailwind, shadcn/ui and react-force-graph, with Claude Opus 5.5 as the model.
+All code in this repository was written during the hackathon. Patterns from Diagrid's [catalyst-quickstarts](https://github.com/diagridio/catalyst-quickstarts) and Nasiko's CrewAI A2A agent template ([Nasiko-Labs/nasiko](https://github.com/Nasiko-Labs/nasiko), Apache-2.0). Built with Dapr workflows (Diagrid), CrewAI, Relate by Neo4j (`relate-db`), Nasiko, FastAPI, Next.js, Tailwind CSS, shadcn/ui, cmdk and Magic UI (MIT), with Anthropic Claude as the model.

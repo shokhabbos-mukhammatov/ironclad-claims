@@ -14,3 +14,8 @@ node_modules/
 !/README.md
 !/WHY-IT-MATTERS.md
 e2e/output/
+
+# Exploratory spikes and scaffolding stay local
+orchestrator/spike_wf.py
+orchestrator/dev-spike.yaml
+orchestrator/src/

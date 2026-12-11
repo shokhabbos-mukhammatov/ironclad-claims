@@ -37,11 +37,16 @@ if __name__ == "__main__":
     os.environ.setdefault("CREWAI_DISABLE_TELEMETRY", "true")
     sys.path.insert(0, str(HERE / "src"))
     if "--role" in sys.argv:
-        args = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+        args = dict(zip(sys.argv[1::2], sys.argv[2::2], strict=False))  # --flag value pairs; a dangling flag is ignored
         import ironclad
 
-        req = {"role": args["--role"], "claimId": args.get("--claim", "CLM-1017"), "wf": args.get("--wf", "local-test"),
-               "idemKey": args.get("--idem"), "payload": json.loads(args.get("--payload", "{}"))}
+        req = {
+            "role": args["--role"],
+            "claimId": args.get("--claim", "CLM-1017"),
+            "wf": args.get("--wf", "local-test"),
+            "idemKey": args.get("--idem"),
+            "payload": json.loads(args.get("--payload", "{}")),
+        }
         print(json.dumps(ironclad.run_role(req), indent=2))
     else:
         sys.argv = [sys.argv[0], "--host", "127.0.0.1", "--port", os.getenv("IRONCLAD_AGENTS_PORT", "8100")]

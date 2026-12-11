@@ -9,8 +9,8 @@ Propagation (traceparent header) is ALWAYS enabled — required for CP flow trac
 Export to a collector is optional (OTEL_EXPORTER_OTLP_ENDPOINT).
 """
 
-import os
 import logging
+import os
 
 logger = logging.getLogger(__name__)
 
@@ -25,12 +25,12 @@ def init_telemetry(service_name: str | None = None) -> None:
     _initialized = True
 
     try:
-        from opentelemetry import trace, metrics
-        from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
-        from opentelemetry.sdk.resources import Resource
+        from opentelemetry import metrics, trace
         from opentelemetry.propagate import set_global_textmap
         from opentelemetry.propagators.composite import CompositePropagator
+        from opentelemetry.sdk.resources import Resource
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import BatchSpanProcessor
         from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
     except ImportError:
         logger.warning("opentelemetry SDK not installed — telemetry disabled")
@@ -48,14 +48,12 @@ def init_telemetry(service_name: str | None = None) -> None:
     # Export — only if endpoint configured
     endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
     if endpoint:
+        from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
         from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
         from opentelemetry.sdk.metrics import MeterProvider
         from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
-        from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
 
-        tracer_provider.add_span_processor(
-            BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint, insecure=True))
-        )
+        tracer_provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint, insecure=True)))
 
         metric_reader = PeriodicExportingMetricReader(
             OTLPMetricExporter(endpoint=endpoint, insecure=True),
@@ -90,6 +88,7 @@ def _try_instrument(module_path: str, class_name: str):
     """Try to instrument a library; skip silently if not installed."""
     try:
         import importlib
+
         mod = importlib.import_module(module_path)
         instrumentor = getattr(mod, class_name)()
         if not instrumentor.is_instrumented_by_opentelemetry:

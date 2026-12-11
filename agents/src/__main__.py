@@ -3,6 +3,7 @@
 Run locally (fallback):  uv run python src/__main__.py --host 127.0.0.1 --port 8100
 In Nasiko the Dockerfile runs it on 0.0.0.0:8000.
 """
+# ruff: noqa: E402  (telemetry must initialise before the a2a/starlette imports below)
 
 import logging
 import os
@@ -22,6 +23,7 @@ import json
 import threading
 
 import click
+import ironclad
 import uvicorn
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.apps import A2AStarletteApplication
@@ -41,8 +43,6 @@ from a2a.types import (
 from a2a.utils import completed_task, new_artifact
 from a2a.utils.errors import ServerError
 
-import ironclad
-
 logger = logging.getLogger("ironclad.server")
 
 
@@ -50,7 +50,7 @@ def _request_from_message(context: RequestContext) -> dict:
     """The Ironclad request: a data part if present, else the last JSON object in the text parts
     (Nasiko may prepend history or append policy/time parts to the text)."""
     msg = context.message
-    for p in (msg.parts if msg else []):
+    for p in msg.parts if msg else []:
         root = getattr(p, "root", p)
         if getattr(root, "kind", None) == "data" and isinstance(getattr(root, "data", None), dict):
             if "claimId" in root.data:
@@ -94,24 +94,26 @@ def _work(req: dict, headers: dict, context_id: str | None) -> dict:
             # Behind Nasiko's router the router's own spans already carry gen_ai.usage.*; repeating them
             # here would double Nasiko's trace cost. Only the local fallback (direct Anthropic) reports them.
             usage = "ironclad.usage" if os.getenv("ANTHROPIC_BASE_URL") else "gen_ai.usage"
-            span.set_attributes({
-                "gen_ai.operation.name": "invoke_agent",
-                "gen_ai.agent.name": f"ironclad-{env['role']}",
-                "gen_ai.request.model": env["model"],
-                f"{usage}.input_tokens": env["tokensIn"],
-                f"{usage}.output_tokens": env["tokensOut"],
-                "ironclad.wf": req.get("wf") or "",
-                "ironclad.claim_id": req.get("claimId") or "",
-                "ironclad.step": req.get("step") or ironclad.STEP_FOR_ROLE.get(env["role"], ""),
-                "ironclad.attempt": int(req.get("attempt") or 0),  # 0 = caller did not say
-                "ironclad.idem_key": req.get("idemKey") or "",
-                "ironclad.ledger": env["ledger"],
-                "ironclad.tools.via": env["tools"].get("via", ""),
-                "ironclad.tools.mcp_calls": env["tools"].get("mcp", 0),
-                "ironclad.tools.http_fallbacks": env["tools"].get("fallback", 0),
-                "ironclad.tools.denied": env["tools"].get("denied", 0),
-                "session.id": context_id or "",
-            })
+            span.set_attributes(
+                {
+                    "gen_ai.operation.name": "invoke_agent",
+                    "gen_ai.agent.name": f"ironclad-{env['role']}",
+                    "gen_ai.request.model": env["model"],
+                    f"{usage}.input_tokens": env["tokensIn"],
+                    f"{usage}.output_tokens": env["tokensOut"],
+                    "ironclad.wf": req.get("wf") or "",
+                    "ironclad.claim_id": req.get("claimId") or "",
+                    "ironclad.step": req.get("step") or ironclad.STEP_FOR_ROLE.get(env["role"], ""),
+                    "ironclad.attempt": int(req.get("attempt") or 0),  # 0 = caller did not say
+                    "ironclad.idem_key": req.get("idemKey") or "",
+                    "ironclad.ledger": env["ledger"],
+                    "ironclad.tools.via": env["tools"].get("via", ""),
+                    "ironclad.tools.mcp_calls": env["tools"].get("mcp", 0),
+                    "ironclad.tools.http_fallbacks": env["tools"].get("fallback", 0),
+                    "ironclad.tools.denied": env["tools"].get("denied", 0),
+                    "session.id": context_id or "",
+                }
+            )
         return env
     except BaseException as e:
         if span is not None:
@@ -144,9 +146,17 @@ class IroncladExecutor(AgentExecutor):
             # the crew still finishes and writes the ledger.
             try:
                 env = _work(req, headers, context.context_id)
-                logger.info("turn done role=%s wf=%s idem=%s tokens=%s/%s ms=%s ledger=%s tools=%s",
-                            env["role"], req.get("wf"), req.get("idemKey"), env["tokensIn"], env["tokensOut"],
-                            env["durationMs"], env["ledger"], env["tools"])
+                logger.info(
+                    "turn done role=%s wf=%s idem=%s tokens=%s/%s ms=%s ledger=%s tools=%s",
+                    env["role"],
+                    req.get("wf"),
+                    req.get("idemKey"),
+                    env["tokensIn"],
+                    env["tokensOut"],
+                    env["durationMs"],
+                    env["ledger"],
+                    env["tools"],
+                )
                 ok, value = True, env
             except BaseException as e:  # noqa: BLE001
                 logger.exception("turn failed role=%s wf=%s", req.get("role"), req.get("wf"))
@@ -163,8 +173,9 @@ class IroncladExecutor(AgentExecutor):
             raise ServerError(error=InternalError(message=f"{req.get('role')} failed: {e}"[:500])) from e
         parts = [Part(root=TextPart(text=json.dumps(env)))]
         await event_queue.enqueue_event(
-            completed_task(context.task_id, context.context_id, [new_artifact(parts, f"ironclad-{env['role']}")],
-                           [context.message])
+            completed_task(
+                context.task_id, context.context_id, [new_artifact(parts, f"ironclad-{env['role']}")], [context.message]
+            )
         )
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
@@ -196,7 +207,9 @@ def main(host: str, port: int) -> None:
     )
     handler = DefaultRequestHandler(agent_executor=IroncladExecutor(), task_store=InMemoryTaskStore())
     app = A2AStarletteApplication(agent_card=card, http_handler=handler).build()
-    logger.info("ironclad agents (%s) on %s:%s, graph=%s, model=%s", role, host, port, ironclad.GRAPH_URL, ironclad.MODEL)
+    logger.info(
+        "ironclad agents (%s) on %s:%s, graph=%s, model=%s", role, host, port, ironclad.GRAPH_URL, ironclad.MODEL
+    )
     uvicorn.run(app, host=host, port=port)
 
 

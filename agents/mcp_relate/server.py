@@ -8,10 +8,9 @@ Streamable HTTP at /mcp on 0.0.0.0:$PORT (Nasiko's convention for uploaded serve
 import asyncio
 import os
 
+import relate_tools as rt
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-
-import relate_tools as rt
 
 mcp = FastMCP(
     "ironclad-relate",
@@ -24,8 +23,7 @@ mcp = FastMCP(
 
 READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 # Ring detection records the identity links it resolves (MERGE): a write, but safe to repeat.
-IDEMPOTENT_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True,
-                                   openWorldHint=False)
+IDEMPOTENT_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
 
 # Sync graph calls run in a thread so parallel investigations (ring sweep) don't queue behind each other.
