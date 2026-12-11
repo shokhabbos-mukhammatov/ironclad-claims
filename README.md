@@ -5,13 +5,15 @@ No claim lost · no LLM work paid twice · no payout made twice — on at-least-
 
 Built at **Durable Agents Hack Day: Agents That Won't Quit** (AWS Builder Loft, San Francisco, December 11, 2026) with **Diagrid** · **CrewAI** · **Relate by Neo4j** · **Nasiko**.
 
-> **Judges, start here:** [the idea](#the-idea-in-60-seconds) → [the proof](#proof-every-failure-mode-on-the-real-system) → [how it works](#how-it-works) → [verify it yourself](#verify-it-yourself) → [the exact vocabulary](CONTEXT.md) → [why it matters](WHY-IT-MATTERS.md) (sourced, one page; machine-readable: [why-it-matters.json](why-it-matters.json))
+> **Judges, start here:** [the idea](#the-idea-in-60-seconds) → [the benchmark](#benchmark-baseline-vs-ours) → [the proof](#proof-every-failure-mode-on-the-real-system) → [how it works](#how-it-works) → [verify it yourself](#verify-it-yourself) → [the exact vocabulary](CONTEXT.md) → [why it matters](WHY-IT-MATTERS.md) (sourced, one page; machine-readable: [why-it-matters.json](why-it-matters.json))
 
 ---
 
 ## The idea in 60 seconds
 
 **The problem.** Organized fraud rings are invisible one claim at a time: five claims that look fine alone share phones, a body shop and a bank account — under slightly different spellings. Investigating a claim is a long-running job that calls expensive LLMs, waits for a human adjuster, and ends with an action that must never happen twice: paying money.
+
+**Who it's for.** Special investigations units (SIU) and claims adjusters at property-and-casualty insurers, where fraud costs **$45B a year** in the US alone ([sourced](WHY-IT-MATTERS.md)) and every investigation mixes slow, paid AI work with a human decision and a payment.
 
 **The trap.** Durable execution guarantees every step runs **at least once**. A finished step is replayed for free, but the step that was in flight when the worker died runs again — which for an LLM call means paying twice, and for a payment means paying twice.
 
@@ -23,6 +25,23 @@ Built at **Durable Agents Hack Day: Agents That Won't Quit** (AWS Builder Loft, 
 | No LLM work paid twice | The **CrewAI** agents run as separate services inside **Nasiko** and keep working when the orchestrator dies; they save their result in a **Relate** ledger keyed by `<run>:<step>`, so the re-executed step reuses it instead of calling the model again |
 | No payout made twice | The payout is a `MERGE` on the claim id in **Relate**: a repeated settlement only increments `duplicateAttempts` |
 | The ring is found | **Relate** resolves near-duplicate identities (`SAME_AS`), then finds the multi-hop ring: exact match finds **2 claims (score 0.17)**, resolution reveals **5 claims (0.83), $97,050 exposure** |
+
+---
+
+## Benchmark: baseline vs ours
+
+Same claim (CLM-1017), same crash (worker killed 8 s into the investigation), measured by **Nasiko**, not by us:
+
+| | Baseline: Diagrid alone, no ledger | Ironclad: Diagrid + Relate ledger |
+|---|---|---|
+| Run | `claim-CLM-1017-257297` | `claim-CLM-1017-67a775` |
+| Investigator turns paid | **2** | **1** |
+| Investigation tokens | 39,737 | 15,845 |
+| Whole-run cost | $0.298 | $0.153 |
+| Claim lost? | no | no |
+| Payouts after a crash inside the payout step | — | **1** (duplicate absorbed, scenario 3) |
+
+Tokens vary from one LLM run to the next (the recorded demo run `claim-CLM-1017-e061f4` used 70,114 for its one investigator turn); the turn count, **1 vs 2**, is the stable result. Without durable execution at all, the same crash would lose the in-flight run, which would have to start over from scratch.
 
 ---
 
