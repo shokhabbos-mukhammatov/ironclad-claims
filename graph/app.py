@@ -202,6 +202,22 @@ async def seed(reset: bool = False, resolve: bool = True):
     return await db(_seed, reset, resolve)
 
 
+def _unresolve() -> dict:
+    removed = q("MATCH ()-[r:SAME_AS]->() RETURN count(r) AS n")[0]["n"]
+    q("MATCH ()-[r:SAME_AS]->() DELETE r")
+    q("MATCH (c:Claim) SET c.flagged = false, c.ringScore = null")
+    return {"sameAsRemoved": removed}
+
+
+@app.post("/admin/unresolve")
+async def unresolve():
+    """Soft demo reset: forget identity resolution (SAME_AS edges, ring flags) but keep every run, ledger
+    entry, decision and payout, so the ring can be revealed live again without losing recorded evidence."""
+    result = await db(_unresolve)
+    publish("resolve", {"unresolved": True, **result})
+    return result
+
+
 # ---------------------------------------------------------------- claims + graph
 
 @app.get("/claims")
