@@ -150,7 +150,7 @@ function Proof({ live, value, label, sub, links, tone }: { live: boolean | null;
 }
 
 const runHref = (wf: string, claimId: string, mode?: Mode) => `/runs/${encodeURIComponent(wf)}?claim=${encodeURIComponent(claimId)}${mode ? `&mode=${mode}` : ""}`;
-const README_RESULT = { href: `${REPO}/README.md#benchmark-baseline-vs-ours`, text: "README results", external: true };
+const README_RESULT = { href: `${REPO}/README.md#results`, text: "README results", external: true };
 
 // The three numbers of the pitch, one short line each. Turns, not tokens: token counts vary per run.
 function Headline({ p }: { p: Proofs | null | undefined }) {

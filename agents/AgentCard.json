@@ -6,7 +6,7 @@
   "agentFramework": "crewai",
   "preferredTransport": "JSONRPC",
   "provider": {
-    "organization": "Ironclad Claims (Durable Agents Hack Day)",
+    "organization": "Ironclad Claims",
     "url": "http://localhost:3000"
   },
   "version": "1.0.0",

@@ -1,6 +1,6 @@
 // The claims desk's headline numbers, measured from real runs in the current graph store (never typed in):
 // investigator turns durable vs no-ledger (Nasiko's own count), the ring before/after identity resolution (Relate),
-// and payouts exactly once (Relate). Each comes with the run a judge can open to check it.
+// and payouts exactly once (Relate). Each comes with the run to open to check it.
 import { GRAPH, fetchNasiko, fetchTimeline, getJson, normRun, type TimelineData } from "./api";
 import type { Run } from "./types";
 

@@ -12,7 +12,7 @@ $Graph = 'http://127.0.0.1:7400'; $Orch = 'http://127.0.0.1:8002'; $Ui = 'http:/
 
 # A terminal opened before an install holds a stale PATH; docker, uv and node are on the registry PATH.
 $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH', 'User')
-# HOME is unset on this PC; without it the Diagrid CLI looks for its login in .\.diagrid of the current folder.
+# Windows does not set HOME by default; without it the Diagrid CLI looks for its login in .\.diagrid of the current folder.
 $env:HOME = $env:USERPROFILE
 
 # The three host processes. sig = command line of any process of that service, so one that is still

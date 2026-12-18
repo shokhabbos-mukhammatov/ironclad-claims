@@ -1,6 +1,5 @@
 "use client";
-// "Verify it yourself": for each claim on this screen, the independent place a judge can check it (each sponsor's
-// own console or raw data), what to look for there, and what this screen currently shows for comparison.
+// "Verify it yourself": for each claim on this screen, the independent place to check it (each platform's own console or raw data), what to look for there, and what this screen currently shows for comparison.
 import { useState } from "react";
 import { ArrowUpRight, Check, ClipboardCopy, ScanSearch } from "lucide-react";
 import { GRAPH, diagridUrl } from "@/lib/api";
@@ -41,13 +40,10 @@ function Cypher({ query }: { query: string }) {
   );
 }
 
-function Check1({ who, sponsor, tone, children }: { who: string; sponsor: string; tone: string; children: React.ReactNode }) {
+function Source({ name, tone, children }: { name: string; tone: string; children: React.ReactNode }) {
   return (
     <li className="flex min-w-0 flex-col gap-2 bg-panel px-4 py-3">
-      <div className="flex items-baseline justify-between gap-2">
-        <h3 className={cn("text-[0.95rem] font-bold tracking-tight", tone)}>{sponsor}</h3>
-        <span className="truncate text-[0.72rem] text-muted-foreground">{who}</span>
-      </div>
+      <h3 className={cn("text-[0.95rem] font-bold tracking-tight", tone)}>{name}</h3>
       {children}
     </li>
   );
@@ -99,7 +95,7 @@ export function VerifyPanel({
         <span className="ml-auto hidden text-[0.8rem] text-muted-foreground group-open:inline">hide</span>
       </summary>
       <ul className="grid grid-cols-1 gap-px overflow-hidden rounded-b-xl border-t border-white/[0.06] bg-white/[0.05] md:grid-cols-2 2xl:grid-cols-4">
-        <Check1 sponsor="Diagrid · workflow history" who="for Mark Fussell, Yaron Schneider" tone="text-brand-soft">
+        <Source name="Diagrid · workflow history" tone="text-brand-soft">
           <div className="flex flex-wrap gap-1.5">
             <Out href={diagridUrl(wf)}>Diagrid console</Out>
           </div>
@@ -112,9 +108,9 @@ export function VerifyPanel({
             Diagrid status {diagrid?.status ?? "unreachable"}
             {crashed && ` · ${d.crashes.length} crash${d.crashes.length > 1 ? "es" : ""}, ${d.totals.replayedSteps} steps replayed from history`}
           </Shows>
-        </Check1>
+        </Source>
 
-        <Check1 sponsor="Nasiko · per-turn record" who="for Rahul Todkar" tone="text-violet-200">
+        <Source name="Nasiko · per-turn record" tone="text-violet-200">
           <div className="flex flex-wrap gap-1.5">
             {nasiko?.sessionUrl ? <Out href={nasiko.sessionUrl}>Nasiko session</Out> : <span className="text-[0.85rem] text-muted-foreground">session link appears once Nasiko answers</span>}
             <Out href={`${GRAPH}/runs/${encodeURIComponent(wf)}/nasiko`}>turns as JSON</Out>
@@ -128,9 +124,9 @@ export function VerifyPanel({
             {inv?.nasikoTurns ?? 0} investigator turn{inv?.nasikoTurns === 1 ? "" : "s"} · {fmtTok(inv?.nasikoTokens ?? 0)} tokens
             {nasiko?.available ? "" : " (Nasiko unavailable right now)"}
           </Shows>
-        </Check1>
+        </Source>
 
-        <Check1 sponsor="Relate · the graph itself" who="for Benjamin Squire" tone="text-fuchsia-200">
+        <Source name="Relate · the graph itself" tone="text-fuchsia-200">
           <Cypher
             query={`MATCH (a:StepAttempt {wf: ${q(wf)}})\nRETURN a.step, a.attempt, a.pid, a.status, a.ledgerHit\nORDER BY a.startedAt`}
           />
@@ -147,9 +143,9 @@ export function VerifyPanel({
             investigate: {inv?.relateAttempts ?? 0} attempt{inv?.relateAttempts === 1 ? "" : "s"}
             {inv?.ledgerHit ? ", ledger hit" : ""} · {d.totals.ledgerHits} ledger hit{d.totals.ledgerHits === 1 ? "" : "s"} in the run
           </Shows>
-        </Check1>
+        </Source>
 
-        <Check1 sponsor="CrewAI + the why" who="for Lorenze Jay, and everyone" tone="text-emerald-200">
+        <Source name="CrewAI + the why" tone="text-emerald-200">
           <div className="flex flex-wrap gap-1.5">
             <Out href={`${REPO}/agents/src/ironclad.py`}>the crew (code)</Out>
             <Out href={`${REPO}/WHY-IT-MATTERS.md`}>WHY-IT-MATTERS.md</Out>
@@ -158,7 +154,7 @@ export function VerifyPanel({
             a two-agent investigator crew (Graph Analyst + Fraud Investigator) whose tools query Relate; its tool calls appear as spans in the Nasiko
             trace of the investigator turn. The one-pager sources every fraud and cost figure.
           </Look>
-        </Check1>
+        </Source>
       </ul>
     </details>
   );
