@@ -1,6 +1,6 @@
 # Why Ironclad Claims matters
 
-> **Thesis.** Insurance fraud costs the US hundreds of billions a year, and organized rings only show up when near-duplicate identities are linked across claims. AI agents can run that investigation, but infrastructure runs each step *at least once*, so a crash can strand a claim, bill LLM work twice or pay a claimant twice; Ironclad Claims makes each happen exactly once and keeps an audit trail.
+> **Thesis.** Insurance fraud costs the US hundreds of billions a year, and organized rings only show up when near-duplicate identities are linked across claims. AI agents can run that investigation, but infrastructure runs each step *at least once*, so a crash can strand a claim, bill LLM work twice or pay a claimant twice; Ironclad Claims keeps finished work and payouts to a single outcome, and keeps an audit trail.
 
 **[S]** sourced fact · **[M]** our measurement, Dec 11, 2026 (reproduce via [README](README.md)) · **[E]** estimate, formula shown.
 

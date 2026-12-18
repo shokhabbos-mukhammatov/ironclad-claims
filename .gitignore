@@ -9,7 +9,7 @@ node_modules/
 .diagrid/
 *.log
 
-# Internal working docs stay local; only the public README is published
+# Internal working docs stay local; only the documentation listed below is published
 *.md
 !/README.md
 !/WHY-IT-MATTERS.md
@@ -20,4 +20,4 @@ orchestrator/spike_wf.py
 orchestrator/dev-spike.yaml
 orchestrator/src/
 !/CONTEXT.md
-!/docs/adr/*.md
+!/docs/**/*.md
